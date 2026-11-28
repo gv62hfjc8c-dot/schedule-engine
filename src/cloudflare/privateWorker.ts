@@ -210,7 +210,7 @@ async function callback(request:Request,config:Config,
   let bearer:string;
   try{
     const exchange=await fetcher("https://github.com/login/oauth/access_token",{
-      method:"POST",redirect:"error",
+      method:"POST",redirect:"manual",
       headers:{accept:"application/json","content-type":"application/x-www-form-urlencoded"},
       body:new URLSearchParams({
         client_id:config.clientId,client_secret:config.clientSecret,
@@ -232,7 +232,7 @@ async function callback(request:Request,config:Config,
   }catch{return response("Falha ao confirmar o login GitHub. (GH-CONNECTION)",502,clear);}
   try{
     const profile=await fetcher("https://api.github.com/user",{
-      method:"GET",redirect:"error",
+      method:"GET",redirect:"manual",
       headers:{
         accept:"application/vnd.github+json",
         authorization:"Bearer "+bearer,
