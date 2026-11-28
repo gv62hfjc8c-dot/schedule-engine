@@ -122,11 +122,14 @@ test("PR98 B: só o identificador numérico autorizado recebe sessão",async()=>
   assert.equal(logs.length,2);
   assert.equal(logs[0].url,"https://github.com/login/oauth/access_token");
   assert.equal(logs[0].init.method,"POST");
+  assert.equal(logs[0].init.redirect,"manual",
+    "Cloudflare Workers does not implement redirect:error");
   const exchanged=new URLSearchParams(String(logs[0].init.body));
   assert.equal(exchanged.get("redirect_uri"),origin+"/auth/callback");
   assert.equal(exchanged.get("client_id"),clientId);
   assert.ok((exchanged.get("code_verifier")??"").length>=43);
   assert.equal(logs[1].url,"https://api.github.com/user");
+  assert.equal(logs[1].init.redirect,"manual");
   assert.match(JSON.stringify(logs[1].init.headers),/Bearer valid-internal/);
   const cookie="__Host-se-session="+session;
   const page=await serve(req("/horarios",cookie),env());
@@ -211,6 +214,20 @@ test("PR98 B: erro do GitHub ou APIs externas falham sem fallback público",asyn
       "__Host-se-oauth="+csrfCookie),env());
     assert.equal(result.status,502);
   }
+});
+test("PR98: resposta redirecionada nunca permite iniciar sessão",async()=>{
+  const redirectResponse=()=>new Response(null,{
+    status:302,headers:{location:"https://other.invalid/token"},
+  });
+  const serve=createPrivateAssetHandler(async()=>redirectResponse());
+  const {state,csrfCookie}=await oauthStart(serve);
+  const result=await serve(req("/auth/callback?code=ok&state="+state,
+    "__Host-se-oauth="+csrfCookie),env());
+  assert.equal(result.status,502);
+  assert.doesNotMatch(result.headers.get("set-cookie")??"",
+    /__Host-se-session=/);
+  const text=await result.text();
+  assert.match(text,/GH-CONNECTION/);
 });
 test("PR98: callback classifica erros GitHub sem expor segredos",async()=>{
   const cases:[{error:string;error_description:string},string][]=[
