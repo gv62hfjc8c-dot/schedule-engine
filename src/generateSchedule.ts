@@ -991,7 +991,8 @@ export function generateSchedule(input:GenerationInput):GenerationResult {
     }
   }
   const functionalCandidates=functionalCoveragePolicy
-    ?allocateFunctionalMonth(candidates,period,activeMembers,hours.value,functionalRoles)
+    ?allocateFunctionalMonth(candidates,period,activeMembers,hours.value,functionalRoles,
+        input.mealBreakPolicy==="v3"?V3_MAX_CONTINUOUS_WORK_MINUTES:undefined)
     :candidates;
   functionalCandidates.sort((a,b)=>a.date.localeCompare(b.date) ||
     a.memberId.localeCompare(b.memberId) || a.start.localeCompare(b.start));
