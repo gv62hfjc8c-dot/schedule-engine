@@ -1,0 +1,87 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {mealShiftOptions,V3_MAX_CONTINUOUS_WORK_MINUTES} from "../src/mealBreaks";
+import {certifySchedule} from "../src/certifySchedule";
+import {savePlanningStart,loadPlanningStart} from "../src/planningStartRepository";
+import {saveMonthlyDraft} from "../src/monthlyScheduleDraftRepository";
+import type {WorkAssignment} from "../src/workAssignments";
+import {suggestedWeeklyOpeningHours} from "../src/operatingHours";
+
+const id="1a2b3c4d-3333-4444-8aaa-123456789abc";
+const minutes=(value:string)=>{const [h,m]=value.split(":").map(Number);return h*60+m;};
+function januaryInput(){
+  const opening=suggestedWeeklyOpeningHours();
+  for(const day of opening.days)day.intervals=[{start:"08:30",end:"19:00"}];
+  return {
+    period:{mode:"monthly" as const,year:2027,month:1},
+    team:{members:[{id,name:"Colaborador",active:true}]},
+    openingHours:opening,
+    candidateAssignments:[] as WorkAssignment[],
+    mealBreakPolicy:"v3" as const,
+    hoursPolicy:"rolling28" as const,
+  };
+}
+
+test("PR99: primeiro mês explícito não inventa dezembro como folga ou trabalho",()=>{
+  const base=januaryInput();
+  const unknown=certifySchedule(base);
+  assert.ok(unknown.issues.some(i=>i.code==="CONTEXT_INCOMPLETE" &&
+    i.missingDates?.includes("2026-12-28")));
+  const initial=certifySchedule({...base,planningStartDate:"2027-01-01"});
+  assert.ok(!initial.issues.some(i=>i.code==="CONTEXT_INCOMPLETE"));
+  const first=initial.weeks.find(w=>w.weekStart==="2026-12-28");
+  assert.ok(first);
+  assert.equal(first.complete,false);
+  assert.equal(first.differenceMinutes,null);
+  assert.ok(initial.issues.some(i=>i.code==="OPENING_UNCOVERED"),
+    "a exceção de contexto nunca esconde uma falta de cobertura");
+  const invalid=certifySchedule({...base,planningStartDate:"2027-01-15"});
+  assert.ok(invalid.issues.some(i=>i.code==="INVALID_PLANNING_START"),
+    "a primeira data não pode estar depois do mês que se pretende certificar");
+});
+
+test("PR99: opções V3 têm no máximo cinco horas efetivas em cada bloco",()=>{
+  const opening=[{start:510,end:1140}];
+  const options=mealShiftOptions(id,"2027-01-04",opening,570,510,
+    V3_MAX_CONTINUOUS_WORK_MINUTES);
+  assert.ok(options.length>0);
+  for(const x of options){
+    assert.ok(minutes(x.assignment.mealBreak!.start)-minutes(x.assignment.start)<=300);
+    assert.ok(minutes(x.assignment.end)-minutes(x.assignment.mealBreak!.end)<=300);
+  }
+  assert.ok(mealShiftOptions(id,"2027-01-04",opening,570,510)
+    .some(x=>minutes(x.assignment.mealBreak!.start)-minutes(x.assignment.start)>300 ||
+      minutes(x.assignment.end)-minutes(x.assignment.mealBreak!.end)>300),
+    "o legado V2 mantém a semântica antiga até migração explícita");
+});
+
+test("PR99: certificador V3 rejeita pausa tardia independentemente da cobertura",()=>{
+  const base=januaryInput();
+  const assignment:WorkAssignment={
+    memberId:id,date:"2027-01-04",start:"08:30",end:"19:00",
+    mealBreak:{start:"17:30",end:"18:30"},
+  };
+  const result=certifySchedule({...base,planningStartDate:"2027-01-01",
+    candidateAssignments:[assignment]});
+  assert.equal(result.status,"invalid");
+  assert.ok(result.issues.some(i=>i.code==="MEAL_BREAK_WORK_STRETCH_EXCESS"));
+  const legacy=certifySchedule({...base,planningStartDate:"2027-01-01",
+    mealBreakPolicy:"v2",candidateAssignments:[assignment]});
+  assert.ok(!legacy.issues.some(i=>i.code==="MEAL_BREAK_WORK_STRETCH_EXCESS"));
+});
+
+test("PR99: data explícita persiste e ficheiros V3 rejeitam blocos longos",()=>{
+  const store=new Map<string,string>();
+  const storage={
+    getItem:(k:string)=>store.get(k)??null,
+    setItem:(k:string,v:string)=>{store.set(k,v);},
+  };
+  assert.deepEqual(loadPlanningStart(storage),{status:"empty",date:null});
+  assert.equal(savePlanningStart(storage,"2027-02-30").ok,false);
+  assert.equal(savePlanningStart(storage,"2027-01-01").ok,true);
+  assert.deepEqual(loadPlanningStart(storage),{status:"loaded",date:"2027-01-01"});
+  const bad:WorkAssignment={memberId:id,date:"2027-01-04",
+    start:"08:30",end:"19:00",mealBreak:{start:"17:30",end:"18:30"}};
+  const save=saveMonthlyDraft(storage,2027,1,[bad],null,undefined,"v3");
+  assert.equal(save.ok,false);
+});
