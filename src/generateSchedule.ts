@@ -1011,7 +1011,7 @@ export function generateSchedule(input:GenerationInput):GenerationResult {
   // PR96: improve effective coverage during meals AFTER cycle optimization.
   // Both the previous and proposed schedules are certified independently;
   // an absent role remains SOFT, not an unconfigured HARD minimum.
-  if(functionalCoveragePolicy && input.mealBreakPolicy==="v2"){
+  if(functionalCoveragePolicy && input.mealBreakPolicy!==undefined){
     const staggered=improveMealBreakStaggering({
       assignments:finalAssignments,period,openingHours:hours.value,
       members:activeMembers,roles:functionalRoles,
