@@ -96,7 +96,7 @@ test("O calendário pode filtrar por colaborador sem alterar geração ou grava�
   assert.match(calendarScheduler,/O filtro mostra apenas este colaborador/);
   // Both certification and persistence must still receive ALL assignments.
   assert.match(calendarScheduler,/year,month,candidates,revision/);
-  assert.match(calendarScheduler,/certificationForSaved\(currentSources,year,month,\s*candidates,\[\],"v2",hoursPolicy,activeFunctionalPolicy\)/);
+  assert.match(calendarScheduler,/certificationForSaved\(currentSources,year,month,\s*candidates,\[\],preview\?"v3":savedPolicy\?\?"v2",hoursPolicy,activeFunctionalPolicy\)/);
   assert.match(calendarScheduler,/hoursPolicy:"rolling28"/);
   assert.match(calendarScheduler,/calculateRolling28Day\(/);
   assert.match(calendarScheduler,/manualEdit\?\.assignments\?\?preview\?\.candidateAssignments/);
@@ -108,9 +108,9 @@ test("O calendário pode filtrar por colaborador sem alterar geração ou grava�
 
 
 test("Um único turno contém a pausa, sem criar dois turnos de trabalho",()=>{
-  assert.match(calendarScheduler,/mealBreakPolicy:"v2"/);
+  assert.match(calendarScheduler,/mealBreakPolicy:"v3"/);
   assert.match(calendarScheduler,/year,month,candidates,revision/);
-  assert.match(calendarScheduler,/undefined,"v2"/);
+  assert.match(calendarScheduler,/undefined,preview\?"v3":savedPolicy\?\?"v2"/);
   assert.match(calendarScheduler,/item\.assignment\.mealBreak/);
   assert.match(calendarScheduler,/Turno \{item\.assignment\.start\}/);
   assert.match(calendarScheduler,/h de trabalho efetivo/);

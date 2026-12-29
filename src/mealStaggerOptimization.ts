@@ -139,6 +139,7 @@ function aligned(opening:readonly NumericOpening[],
 function optimizeOneDay(
   day:readonly WorkAssignment[],opening:readonly NumericOpening[],
   targets:ReadonlyMap<string,number>,
+  maxContinuousWorkMinutes?:number,
 ):{assignments:WorkAssignment[];before:MealStaggerMetrics;
   after:MealStaggerMetrics;changes:number}|null{
   if(!aligned(opening,day))return null;
@@ -158,7 +159,7 @@ function optimizeOneDay(
       const existing=clockMinutes(shift.mealBreak.start);
       const variants=mealShiftOptions(
         shift.memberId,shift.date,opening,assignmentMinutes(shift),
-        clockMinutes(shift.start));
+        clockMinutes(shift.start),maxContinuousWorkMinutes);
       for(const {assignment} of variants){
         if(assignment.end!==shift.end || !assignment.mealBreak ||
           clockMinutes(assignment.mealBreak.start)===existing)continue;
@@ -197,6 +198,7 @@ export function improveMealBreakStaggering(input:{
   openingHours:WeeklyOpeningHours;
   members:readonly TeamMember[];
   roles:readonly string[];
+  maxContinuousWorkMinutes?:number;
 }):MealStaggerResult{
   const unchanged=():MealStaggerResult=>({
     assignments:[...input.assignments],summary:null,
@@ -222,7 +224,8 @@ export function improveMealBreakStaggering(input:{
       .map(w=>({start:clockMinutes(w.start),end:clockMinutes(w.end)}));
     if(windows.length===0)continue;
     const day=days.get(date)??[];
-    const result=optimizeOneDay(day,windows,targets);
+    const result=optimizeOneDay(day,windows,targets,
+      input.maxContinuousWorkMinutes);
     if(!result)continue;
     assessedDays++;
     before.push(result.before);after.push(result.after);

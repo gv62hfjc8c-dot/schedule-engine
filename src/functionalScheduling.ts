@@ -55,6 +55,7 @@ function movement(now:readonly WorkAssignment[],baseline:readonly WorkAssignment
 function optimizeDay(
   date:string,day:WorkAssignment[],members:readonly TeamMember[],
   opening:readonly Interval[],roles:readonly string[],
+  maxContinuousWorkMinutes?:number,
 ):WorkAssignment[]{
   if(day.length===0)return [];
   const input=roleInput(date,day,members,opening,roles);
@@ -99,6 +100,12 @@ function optimizeDay(
       let bestLoss=loss;
       let bestMotion=movement(shifts,baselineShifts);
       const tryVariant=(candidate:WorkAssignment)=>{
+        // Functional SOFT optimization must never violate V3 meal HARD bounds.
+        if(maxContinuousWorkMinutes!==undefined && candidate.mealBreak && (
+          clockMinutes(candidate.mealBreak.start)-clockMinutes(candidate.start)>
+            maxContinuousWorkMinutes ||
+          clockMinutes(candidate.end)-clockMinutes(candidate.mealBreak.end)>
+            maxContinuousWorkMinutes))return;
         shifts[index]=candidate;
         const hard=measureSimultaneousCoverage(shifts,numericOpen);
         // HARD uncovered minutes dominate the SOFT solo metric:
@@ -207,6 +214,7 @@ export function allocateFunctionalMonth(
   assignments:readonly WorkAssignment[],
   period:PlanningPeriod,members:readonly TeamMember[],
   hours:WeeklyOpeningHours,roleCatalog:readonly string[],
+  maxContinuousWorkMinutes?:number,
 ):WorkAssignment[] {
   const roles=[...roleCatalog];
   const byDate=new Map<string,WorkAssignment[]>();
@@ -218,7 +226,8 @@ export function allocateFunctionalMonth(
   const output:WorkAssignment[]=[];
   for(const date of enumerateCivilDays(period)){
     const opening=hours.days[civilDayOfWeek(date)].intervals;
-    output.push(...optimizeDay(date,byDate.get(date)??[],members,opening,roles));
+    output.push(...optimizeDay(date,byDate.get(date)??[],members,opening,roles,
+      maxContinuousWorkMinutes));
   }
   return output;
 }

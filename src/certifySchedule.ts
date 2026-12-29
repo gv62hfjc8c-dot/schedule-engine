@@ -1,7 +1,7 @@
 import {validateTeamRoster,OPERATIONAL_ROLES} from "./team";
 import {validateWeeklyOpeningHours} from "./operatingHours";
 import {
-  enumerateCivilDays,inRange,resolvePlanningPeriod,
+  enumerateCivilDays,inRange,parseCivilDate,resolvePlanningPeriod,
   type DateRange,type PeriodRequest,type PlanningPeriod,
 } from "./schedulePeriods";
 import {
@@ -10,7 +10,7 @@ import {
 } from "./workAssignments";
 import {compareWeeklyHours,REQUIRED_WEEKLY_MINUTES} from "./weeklyHours";
 import {validateMealBreak,SHORT_SHIFT_MAX_WORK_MINUTES,
-  MEAL_BREAK_EARLIEST_AFTER_ENTRY_MINUTES,
+  MEAL_BREAK_EARLIEST_AFTER_ENTRY_MINUTES,V3_MAX_CONTINUOUS_WORK_MINUTES,
   type MealBreak} from "./mealBreaks";
 import {clockMinutes} from "./workAssignments";
 import {shortOpeningDays} from "./shortOpenings";
@@ -29,6 +29,7 @@ export type CertificationIssueCode=
   | "OUTSIDE_OPENING_HOURS"|"WEEKLY_HOURS_MISSING"
   | "WEEKLY_HOURS_EXCESS"|"WEEKLY_DAYS_OFF_MISMATCH"|"CONTEXT_INCOMPLETE"
   | "INVALID_MEAL_BREAK"|"INVALID_MEAL_POLICY"|"MEAL_BREAK_MISSING"
+  | "MEAL_BREAK_WORK_STRETCH_EXCESS"|"INVALID_PLANNING_START"
   | "MEAL_BREAK_UNNECESSARY"|"MEAL_BREAK_TOO_EARLY"
   | "MEAL_BREAK_OVERLAP"|"MULTIPLE_SHIFTS_SAME_DAY"|"OPENING_UNCOVERED"
   | "SHORT_OPENING_INCOMPLETE" | "INVALID_HOURS_POLICY"
@@ -86,7 +87,9 @@ export interface CertificationInput {
   /** Entire proposed schedule within the selected period. Never a patch. */
   candidateAssignments:unknown;
   /** Explicit V1 rule for newly generated schedules; old drafts remain legacy. */
-  mealBreakPolicy?:"v1"|"v2";
+  mealBreakPolicy?:"v1"|"v2"|"v3";
+  /** Explicit first day of this planning history, never an inferred zero-work day. */
+  planningStartDate?:string;
   /** Rolling 28 days is an optimization target, not an exact weekly debt. */
   hoursPolicy?:"rolling28";
   /** Explicit opt-in for per-shift role integrity (HARD) and the 50%
@@ -140,6 +143,18 @@ export function certifySchedule(input:CertificationInput):CertificationReport {
     ]);
   }
 
+  let planningStartDate:string|null=null;
+  if(input.planningStartDate!==undefined){
+    try{
+      parseCivilDate(input.planningStartDate);
+      if(input.planningStartDate>period.start)throw new Error("start after period");
+      planningStartDate=input.planningStartDate;
+    }catch{
+      return report("invalid",period,[issue("INVALID_PLANNING_START",
+        "O início explícito do planeamento deve ser uma data válida até ao primeiro dia deste período.")]);
+    }
+  }
+
   const team=validateTeamRoster(input.team);
   if(!team.valid)
     return report("invalid",period,[
@@ -168,7 +183,7 @@ export function certifySchedule(input:CertificationInput):CertificationReport {
   const problems:CertificationIssue[]=[];
   if(input.functionalCoveragePolicy!==undefined &&
     (input.functionalCoveragePolicy!=="qualified50" ||
-      input.mealBreakPolicy!=="v2" ||
+      (input.mealBreakPolicy!=="v2" && input.mealBreakPolicy!=="v3") ||
       active.some(member=>!member.qualifiedRoles?.length)))
     return report("invalid",period,[
       issue("INVALID_FUNCTIONAL_POLICY",
@@ -184,9 +199,9 @@ export function certifySchedule(input:CertificationInput):CertificationReport {
       "A política de distribuição das horas é inválida.")]);
   const rawMealBreaks=input.mealBreaks??[];
   if((mealPolicy!==undefined && mealPolicy!=="v1" &&
-      mealPolicy!=="v2") ||
+      mealPolicy!=="v2" && mealPolicy!=="v3") ||
     (mealPolicy==="v1" && !Array.isArray(rawMealBreaks)) ||
-    (mealPolicy==="v2" && (
+    ((mealPolicy==="v2"||mealPolicy==="v3") && (
       !Array.isArray(rawMealBreaks)||rawMealBreaks.length>0
     )))
     return report("invalid",period,[
@@ -347,7 +362,7 @@ export function certifySchedule(input:CertificationInput):CertificationReport {
   // PR84 v2: one actual shift per person per day, meal INSIDE the shift.
   // Coverage is a hard constraint only for newly generated v2 proposals.
   // Legacy saved proposals keep their original certification semantics.
-  if(mealPolicy==="v2"){
+  if(mealPolicy==="v2"||mealPolicy==="v3"){
     for(const [key,dayWork] of groups){
       const proposed=dayWork.filter(entry=>inRange(entry.date,period));
       if(proposed.length===0)continue;
@@ -397,6 +412,13 @@ export function certifySchedule(input:CertificationInput):CertificationReport {
         if(isShortOpening || effective<=SHORT_SHIFT_MAX_WORK_MINUTES)
           problems.push(issue("MEAL_BREAK_UNNECESSARY",
             "Uma jornada curta não admite pausa de refeição.",{
+              memberId,date,
+            }));
+        if(mealPolicy==="v3" && (
+          start-clockMinutes(shift.start)>V3_MAX_CONTINUOUS_WORK_MINUTES ||
+          clockMinutes(shift.end)-end>V3_MAX_CONTINUOUS_WORK_MINUTES))
+          problems.push(issue("MEAL_BREAK_WORK_STRETCH_EXCESS",
+            "A jornada excede cinco horas de trabalho consecutivo antes ou depois da pausa.",{
               memberId,date,
             }));
         if(start<clockMinutes(shift.start)+
@@ -517,7 +539,11 @@ export function certifySchedule(input:CertificationInput):CertificationReport {
 
   const weeks:WeeklyWorkSummary[]=[];
   for(const week of period.weeks){
-    const absent=externalDatesFor(week,period).filter(day=>!completeDates.has(day));
+    const absent=externalDatesFor(week,period).filter(day=>
+      (planningStartDate===null || day>=planningStartDate) &&
+      !completeDates.has(day));
+    const initialPartialWeek=planningStartDate!==null &&
+      week.start<planningStartDate;
     if(absent.length>0)
       contextProblems.push(issue("CONTEXT_INCOMPLETE",
         "Não existem dados completos para a semana de fronteira.",{
@@ -528,7 +554,7 @@ export function certifySchedule(input:CertificationInput):CertificationReport {
       const total=assignments.reduce((sum,entry)=>
         entry.memberId===member.id && inRange(entry.date,week)
           ? sum+assignmentMinutes(entry):sum,0);
-      const complete=absent.length===0;
+      const complete=absent.length===0 && !initialPartialWeek;
       const workedDates=new Set(assignments.filter(entry=>
         entry.memberId===member.id && inRange(entry.date,week)
       ).map(entry=>entry.date));
@@ -545,7 +571,7 @@ export function certifySchedule(input:CertificationInput):CertificationReport {
       const closedWeekdays=validatedOpeningHours.days.filter(d=>
         d.intervals.length===0).map(day=>day.day);
       const requiredDaysOff=member.weekendRest!==undefined &&
-        absent.length===0 && weekendComplete && weekendInEditable &&
+        complete && weekendComplete && weekendInEditable &&
         member.weeklyDaysOff!==undefined
         ?requiredRestDayCount({
           id:member.id,weeklyDaysOff:member.weeklyDaysOff,
@@ -571,7 +597,8 @@ export function certifySchedule(input:CertificationInput):CertificationReport {
             memberId:member.id,weekStart:week.start,
             requiredDaysOff:member.weeklyDaysOff,actualDaysOff:knownDaysOff,
           }));
-      // With incomplete context a known EXCESS is still provably invalid.
+      // With incomplete context a known EXCESS is still provably invalid;
+      // the initial partial week is deliberately exempt from a full-week target.
       if(!complete){
         if(input.hoursPolicy!=="rolling28" &&
           total>REQUIRED_WEEKLY_MINUTES)

@@ -5,6 +5,7 @@ import { TeamEditor } from "./TeamEditor";
 import { loadTeamDraftFromBrowser } from "./teamDraftRepository";
 import { countActiveMembers } from "./team";
 import {loadCompanyDraftFromBrowser,saveCompanyDraftToBrowser} from "./companyDraftRepository";
+import {loadPlanningStartFromBrowser,savePlanningStartToBrowser} from "./planningStartRepository";
 import {
   WEEKDAYS as OPERATING_WEEKDAYS,suggestedWeeklyOpeningHours,type Weekday,
 } from "./operatingHours";
@@ -131,6 +132,9 @@ function InitialSetupPage() {
   const [initial] = useState(loadCompanyDraftFromBrowser);
   const [name, setName] = useState(initial.company?.name ?? "");
   const [savedName, setSavedName] = useState(initial.company?.name ?? "");
+  const [initialStart] = useState(loadPlanningStartFromBrowser);
+  const [startDate,setStartDate] = useState(initialStart.status==="loaded"?initialStart.date:"");
+  const [startFeedback,setStartFeedback] = useState<string|null>(null);
   const [feedback, setFeedback] = useState<{
     type:"error"|"success";message:string
   } | null>(() => initial.status==="unavailable"
@@ -149,6 +153,14 @@ function InitialSetupPage() {
     setName(result.company.name);
     setSavedName(result.company.name);
     setFeedback({type:"success",message:"Os dados da empresa foram guardados neste dispositivo."});
+  }
+
+  function handleStartSave(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const result=savePlanningStartToBrowser(startDate);
+    setStartFeedback(result.ok
+      ?"Data de início guardada. Os dias anteriores não são considerados folgas ou horas a zero."
+      :result.message);
   }
 
   return (
@@ -191,6 +203,19 @@ function InitialSetupPage() {
                 Guardar dados da empresa
               </button>
               <a className="text-link" href="/configuracao">Voltar à configuração</a>
+            </div>
+          </form>
+          <form className="company-form" onSubmit={handleStartSave}>
+            <h2>Início do planeamento</h2>
+            <p>Define esta data apenas quando começarem a utilizar o Schedule Engine sem histórico anterior. Não transforma dias anteriores em folgas.</p>
+            <label htmlFor="planning-start-date">Primeiro dia gerido pelo motor</label>
+            <input id="planning-start-date" type="date" required
+              value={startDate} onChange={event=>{
+                setStartDate(event.target.value);setStartFeedback(null);
+              }}/>
+            {startFeedback && <p role="status">{startFeedback}</p>}
+            <div className="company-actions">
+              <button className="button button-primary" type="submit">Guardar início do planeamento</button>
             </div>
           </form>
           <p className="local-storage-note">
@@ -358,6 +383,7 @@ function SettingsPage() {
   const [companyDraft] = useState(loadCompanyDraftFromBrowser);
   const [openingDraft] = useState(loadOpeningHoursDraftFromBrowser);
   const [teamDraft] = useState(loadTeamDraftFromBrowser);
+  const [planningStart] = useState(loadPlanningStartFromBrowser);
   return (
     <Shell>
       <header className="page-heading">
@@ -376,6 +402,9 @@ function SettingsPage() {
             <p>{companyDraft.status==="loaded"
               ? "Identificação guardada neste dispositivo."
               : "Adiciona o nome da tua organização."}</p>
+            <p>{planningStart.status==="loaded"
+              ? "Início do planeamento: "+planningStart.date
+              : "Início do planeamento ainda não definido."}</p>
             <a className="text-link" href="/configuracao/inicial">
               {companyDraft.status==="loaded" ? "Editar dados da empresa" : "Adicionar dados da empresa"}
               <span aria-hidden="true">→</span>
