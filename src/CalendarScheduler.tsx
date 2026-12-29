@@ -211,6 +211,13 @@ function MonthWorkspace({
     :null,[manualEdit,year,month,preview,savedPolicy]);
   const report=manualEdit?manualReport:
     preview?.certification??(legacyDraft?null:savedReport);
+  const completeWeeklyHours=report?.weeks.filter(week=>week.complete)??[];
+  const weeklyReferenceExceptions=completeWeeklyHours.filter(week=>
+    week.actualMinutes!==week.requiredMinutes);
+  const weeklyReferenceShortfalls=weeklyReferenceExceptions.filter(week=>
+    week.actualMinutes<week.requiredMinutes);
+  const weeklyReferenceExcess=weeklyReferenceExceptions.filter(week=>
+    week.actualMinutes>week.requiredMinutes);
   // A display-only projection: certification and saving ALWAYS use full data.
   const view=calendarScheduleView(data,selectedMemberId);
   const byDay=view.byDay;
@@ -720,6 +727,16 @@ function MonthWorkspace({
             :legacyDraft
               ?"Este rascunho não foi certificado pelas regras novas de pausas e cobertura."
               :stateText(report,activeHoursPolicy)}</p>
+          {!dragCandidate&&activeHoursPolicy==="rolling28"&&report&&(
+            <p className="schedule-weekly-hours-note" role="note">
+              Referência de 40 horas por semana: {weeklyReferenceExceptions.length}
+              {" "}desvios em {completeWeeklyHours.length} semanas-colaborador completas
+              {" "}({weeklyReferenceShortfalls.length} abaixo e
+              {" "}{weeklyReferenceExcess.length} acima). Estes desvios são
+              SOFT nesta política de 28 dias e não demonstram por si
+              conformidade contratual ou legal.
+            </p>
+          )}
           {!dragCandidate&&report&&report.issues.length>0&&<div className="schedule-issues">
             <strong>Problemas encontrados</strong>
             <ul>
