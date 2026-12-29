@@ -4,6 +4,7 @@ import {generateSchedule,type GenerationResult} from "./generateSchedule";
 import {certifySchedule,type CertificationReport} from "./certifySchedule";
 import {loadTeamDraftFromBrowser} from "./teamDraftRepository";
 import {loadCompanyDraftFromBrowser} from "./companyDraftRepository";
+import {loadPlanningStartFromBrowser} from "./planningStartRepository";
 import {createSchedulePdf,schedulePdfFilename} from "./printableSchedulePdf";
 import {DEFAULT_OPERATIONAL_ROLE_DEFINITIONS,type TeamRoster} from "./team";
 import {analyzeFunctionalCapacity} from "./functionalCapacityAnalysis";
@@ -37,6 +38,7 @@ interface SourceSnapshot {
   opening:ReturnType<typeof loadOpeningHoursDraftFromBrowser>;
   context:ReturnType<typeof readExternalMonthlyContextFromBrowser>;
   hoursHistory:ReturnType<typeof readPriorRollingHistoryFromBrowser>;
+  planningStart:ReturnType<typeof loadPlanningStartFromBrowser>;
 }
 interface ManualEdit {
   assignments:WorkAssignment[];
@@ -52,6 +54,7 @@ function loadSources(year:number,month:number):SourceSnapshot {
     opening:loadOpeningHoursDraftFromBrowser(),
     context:readExternalMonthlyContextFromBrowser(year,month),
     hoursHistory:readPriorRollingHistoryFromBrowser(year,month),
+    planningStart:loadPlanningStartFromBrowser(),
   };
 }
 function sourceError(sources:SourceSnapshot):string|null {
@@ -61,12 +64,15 @@ function sourceError(sources:SourceSnapshot):string|null {
     return "Configura primeiro o funcionamento da empresa. Consulta Configuração → Funcionamento.";
   if(!sources.context.ok)return sources.context.message;
   if(!sources.hoursHistory.ok)return sources.hoursHistory.message;
+  if(sources.planningStart.status==="invalid" ||
+    sources.planningStart.status==="unavailable")
+    return "Não foi possível ler o início do planeamento. Confirma a data na configuração da empresa.";
   return null;
 }
 function certificationForSaved(
   sources:SourceSnapshot,year:number,month:number,
   assignments:WorkAssignment[],
-  mealBreaks:MealBreak[]=[],mealBreakPolicy:"v1"|"v2"|undefined=undefined,
+  mealBreaks:MealBreak[]=[],mealBreakPolicy:"v1"|"v2"|"v3"|undefined=undefined,
   hoursPolicy:"rolling28"|undefined=undefined,
   functionalCoveragePolicy:"qualified50"|undefined=undefined
 ):CertificationReport|null {
@@ -77,6 +83,8 @@ function certificationForSaved(
     team:sources.team.value,openingHours:sources.opening.value,
     externalContext:sources.context.context,candidateAssignments:assignments,
     mealBreaks,mealBreakPolicy,hoursPolicy,functionalCoveragePolicy,
+    ...(sources.planningStart.status==="loaded"
+      ?{planningStartDate:sources.planningStart.date}:{}),
   });
 }
 function stateText(report:CertificationReport|null,
@@ -117,7 +125,7 @@ function MonthWorkspace({
   const [savedMealBreaks,setSavedMealBreaks]=useState<MealBreak[]>(
     ()=>initial.status==="loaded"?initial.mealBreaks:[]
   );
-  const [savedPolicy,setSavedPolicy]=useState<"v1"|"v2"|undefined>(
+  const [savedPolicy,setSavedPolicy]=useState<"v1"|"v2"|"v3"|undefined>(
     ()=>initial.status==="loaded"?initial.mealBreakPolicy:undefined
   );
   const [savedHoursPolicy,setSavedHoursPolicy]=useState<"rolling28"|undefined>(
@@ -194,12 +202,13 @@ function MonthWorkspace({
   // Legacy PR84 v1 drafts may still carry separate meal records.
   // New v2 shifts contain their own pause, never a second work shift.
   const legacyMealBreaks=preview?[]:savedMealBreaks;
-  const legacyDraft=saved!==null&&preview===null&&savedPolicy!=="v2";
+  const legacyDraft=saved!==null&&preview===null&&
+    savedPolicy!=="v2"&&savedPolicy!=="v3";
   const manualReport=useMemo(()=>manualEdit
     ?certificationForSaved(manualEdit.sources,year,month,
-      manualEdit.assignments,[],"v2",manualEdit.hoursPolicy,
+      manualEdit.assignments,[],preview?"v3":savedPolicy??"v2",manualEdit.hoursPolicy,
       manualEdit.functionalCoveragePolicy)
-    :null,[manualEdit,year,month]);
+    :null,[manualEdit,year,month,preview,savedPolicy]);
   const report=manualEdit?manualReport:
     preview?.certification??(legacyDraft?null:savedReport);
   // A display-only projection: certification and saving ALWAYS use full data.
@@ -286,7 +295,7 @@ function MonthWorkspace({
   const isBlocked=initial.status==="invalid"||initial.status==="unavailable";
   const timelineEditable=!isBlocked && dailyOpening!==null &&
     ((preview!==null&&preview.status!=="invalid_input") ||
-      (saved!==null&&savedPolicy==="v2"));
+      (saved!==null&&(savedPolicy==="v2"||savedPolicy==="v3")));
 
   function previewTimelineMove(move:TimelineMove|null){
     if(!move){setDragCandidate(null);return;}
@@ -365,7 +374,9 @@ function MonthWorkspace({
       period:{mode:"monthly",year,month},
       team:sources.team.value,openingHours:sources.opening.value,
       externalContext:sources.context.context,
-      mealBreakPolicy:"v2",hoursPolicy:"rolling28",
+      mealBreakPolicy:"v3",hoursPolicy:"rolling28",
+      ...(sources.planningStart.status==="loaded"
+        ?{planningStartDate:sources.planningStart.date}:{}),
       hoursHistory:sources.hoursHistory.context,
     });
     setPreview(result);
@@ -482,7 +493,7 @@ function MonthWorkspace({
             ?"saved_proposal":"configuration_only";
       const hoursPolicy=activeHoursPolicy??null;
       const mealBreakPolicy=manualEdit!==null||preview!==null
-        ?"v2":savedPolicy??null;
+        ?(preview?"v3":savedPolicy??"v2"):savedPolicy??null;
       const currentReport=monthAssignments.length>0
         ?certificationForSaved(currentSources,year,month,
           monthAssignments,legacyMealBreaks,
@@ -578,7 +589,7 @@ function MonthWorkspace({
     }
     // Always certify the FULL edited month again, not only the selected day.
     const currentReport=certificationForSaved(currentSources,year,month,
-      candidates,[],"v2",hoursPolicy,activeFunctionalPolicy);
+      candidates,[],preview?"v3":savedPolicy??"v2",hoursPolicy,activeFunctionalPolicy);
     if(!currentReport || currentReport.status==="invalid"){
       setFeedback({kind:"error",message:
         "A edição contém conflitos obrigatórios. Corrige-os antes de guardar a proposta."});
@@ -591,7 +602,7 @@ function MonthWorkspace({
       :preview===null?savedRotationRest??undefined:undefined;
     const result=saveMonthlyDraftToBrowser(
       year,month,candidates,revision,
-      undefined,"v2",hoursPolicy,rest,activeFunctionalPolicy
+      undefined,preview?"v3":savedPolicy??"v2",hoursPolicy,rest,activeFunctionalPolicy
     );
     if(!result.ok){
       setFeedback({kind:"error",message:result.message});
