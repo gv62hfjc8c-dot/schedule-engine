@@ -6,6 +6,7 @@ import { loadTeamDraftFromBrowser } from "./teamDraftRepository";
 import { countActiveMembers } from "./team";
 import {loadCompanyDraftFromBrowser,saveCompanyDraftToBrowser} from "./companyDraftRepository";
 import {loadPlanningStartFromBrowser,savePlanningStartToBrowser} from "./planningStartRepository";
+import {exportLocalBackup,restoreLocalBackup} from "./localBackup";
 import {
   WEEKDAYS as OPERATING_WEEKDAYS,suggestedWeeklyOpeningHours,type Weekday,
 } from "./operatingHours";
@@ -384,6 +385,33 @@ function SettingsPage() {
   const [openingDraft] = useState(loadOpeningHoursDraftFromBrowser);
   const [teamDraft] = useState(loadTeamDraftFromBrowser);
   const [planningStart] = useState(loadPlanningStartFromBrowser);
+  const [backupMessage,setBackupMessage]=useState<string|null>(null);
+
+  function downloadBackup(){
+    const result=exportLocalBackup(window.localStorage);
+    if(!result.ok){setBackupMessage(result.message);return;}
+    const blob=new Blob([result.fileContent],{type:"application/json;charset=utf-8"});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement("a");
+    a.href=url;
+    a.download="schedule-engine-backup-"+new Date().toISOString().slice(0,10)+".json";
+    document.body.appendChild(a);
+    try{a.click();}finally{
+      a.remove();
+      window.setTimeout(()=>URL.revokeObjectURL(url),60_000);
+    }
+    setBackupMessage("Cópia solicitada. Guarda o JSON em local privado; contém nomes e horários.");
+  }
+  async function importBackup(file:File){
+    if(!window.confirm("Restaurar esta cópia substitui a configuração e TODAS as propostas locais deste navegador. Continuar?"))return;
+    try{
+      const raw=await file.text();
+      const result=restoreLocalBackup(window.localStorage,raw);
+      if(!result.ok){setBackupMessage(result.message);return;}
+      window.location.reload();
+    }catch{setBackupMessage("Não foi possível ler o ficheiro JSON.");}
+  }
+
   return (
     <Shell>
       <header className="page-heading">
@@ -452,6 +480,26 @@ function SettingsPage() {
               {teamDraft.status==="loaded" ? "Gerir equipa" : "Adicionar colaboradores"}
               <span aria-hidden="true">→</span>
             </a>
+          </div>
+        </section>
+        <section className="surface settings-panel" aria-label="Cópia de segurança">
+          <div className="settings-icon" aria-hidden="true">◷</div>
+          <div className="settings-copy">
+            <p className="surface-kicker">Proteção dos dados</p>
+            <h2>Cópia de segurança local</h2>
+            <p>Exporta empresa, equipa, funcionamento, início do planeamento e propostas mensais. O ficheiro contém dados pessoais; guarda-o num local privado. Não é uma sincronização com a cloud.</p>
+            <div className="company-actions">
+              <button type="button" className="button button-primary" onClick={downloadBackup}>Exportar backup JSON</button>
+              <label className="button">Restaurar backup JSON
+                <input type="file" accept=".json,application/json"
+                  style={{display:"none"}} onChange={event=>{
+                    const file=event.target.files?.[0];
+                    if(file)void importBackup(file);
+                    event.target.value="";
+                  }}/>
+              </label>
+            </div>
+            {backupMessage&&<p role="status">{backupMessage}</p>}
           </div>
         </section>
       </div>
