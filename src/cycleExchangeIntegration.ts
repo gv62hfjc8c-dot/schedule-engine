@@ -109,7 +109,8 @@ export function applyCertifiedCycleExchanges(
     assignments:[...input.assignments],rotation:input.rotation,applied:[],
   });
   if(input.certificationInput.hoursPolicy!=="rolling28"||
-    input.certificationInput.mealBreakPolicy!=="v2"||
+    (input.certificationInput.mealBreakPolicy!=="v2" &&
+      input.certificationInput.mealBreakPolicy!=="v3")||
     input.certificationInput.functionalCoveragePolicy!=="qualified50"||
     !input.rotation||input.rotation.status!=="planned")return original();
   const starts=input.rotation.weeks.map(w=>w.weekStart).sort();

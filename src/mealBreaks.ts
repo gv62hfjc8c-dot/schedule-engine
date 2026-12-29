@@ -3,6 +3,8 @@ import {clockMinutes,type WorkAssignment} from "./workAssignments";
 
 export const MEAL_BREAK_DURATION_MINUTES=60;
 export const MEAL_BREAK_EARLIEST_AFTER_ENTRY_MINUTES=180;
+/** Conservative optional operational limit; opt-in V3, not legal certification. */
+export const V3_MAX_CONTINUOUS_WORK_MINUTES=300;
 /** First-phase operational definition, not a general legal threshold. */
 export const SHORT_SHIFT_MAX_WORK_MINUTES=240;
 
@@ -59,12 +61,17 @@ function inside(
 export function mealShiftOptions(
   memberId:string,date:string,intervals:readonly NumericOpening[],
   workMinutes:number,start:number,
+  maxContinuousWorkMinutes?:number,
 ):DayMealPlan[] {
   if(workMinutes<=SHORT_SHIFT_MAX_WORK_MINUTES)return [];
   const end=start+workMinutes+MEAL_BREAK_DURATION_MINUTES;
   if(end>1439)return [];
-  const earliest=start+MEAL_BREAK_EARLIEST_AFTER_ENTRY_MINUTES;
-  const last=end-MEAL_BREAK_DURATION_MINUTES-1;
+  const earliest=Math.max(start+MEAL_BREAK_EARLIEST_AFTER_ENTRY_MINUTES,
+    maxContinuousWorkMinutes===undefined?0:
+      end-MEAL_BREAK_DURATION_MINUTES-maxContinuousWorkMinutes);
+  const last=Math.min(end-MEAL_BREAK_DURATION_MINUTES-1,
+    maxContinuousWorkMinutes===undefined?1439:
+      start+maxContinuousWorkMinutes);
   if(earliest>last)return [];
   const starts=new Set<number>([earliest]);
   for(let t=Math.ceil(earliest/30)*30;t<=last;t+=30)starts.add(t);
@@ -103,6 +110,7 @@ export function mealDayOptions(
   memberId:string,date:string,intervals:readonly NumericOpening[],
   workMinutes:number,
   shortOpening=false,
+  maxContinuousWorkMinutes?:number,
 ):WorkAssignment[] {
   if(shortOpening){
     const total=intervals.reduce((sum,i)=>sum+i.end-i.start,0);
@@ -119,7 +127,8 @@ export function mealDayOptions(
     .flatMap(start=>
     workMinutes<=SHORT_SHIFT_MAX_WORK_MINUTES
       ?shortShiftOptions(memberId,date,intervals,workMinutes,start)
-      :mealShiftOptions(memberId,date,intervals,workMinutes,start)
+      :mealShiftOptions(memberId,date,intervals,workMinutes,start,
+          maxContinuousWorkMinutes)
         .map(plan=>plan.assignment)
   );
 }
@@ -135,6 +144,7 @@ export function planMealDay(
 
 export function effectiveMealDayCapacity(
   intervals:readonly NumericOpening[],
+  maxContinuousWorkMinutes?:number,
 ):number {
   const totalOpen=intervals.reduce((sum,i)=>sum+i.end-i.start,0);
   const maxShort=Math.min(SHORT_SHIFT_MAX_WORK_MINUTES,
@@ -143,7 +153,7 @@ export function effectiveMealDayCapacity(
   const starts=candidateDayStarts(intervals);
   const feasible=(minutes:number)=>starts.some(start=>
     mealShiftOptions("capacity-test","2000-01-01",intervals,
-      minutes,start).length>0);
+      minutes,start,maxContinuousWorkMinutes).length>0);
   if(!feasible(SHORT_SHIFT_MAX_WORK_MINUTES+1))return maxShort;
   let low=SHORT_SHIFT_MAX_WORK_MINUTES+1,high=totalOpen;
   while(low<high){
