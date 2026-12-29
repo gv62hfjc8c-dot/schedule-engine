@@ -6,7 +6,7 @@ import {
   assignmentsOverlap,validateWorkAssignment,type WorkAssignment,
 } from "./workAssignments";
 import type {ExternalScheduleContext} from "./certifySchedule";
-import {validateMealBreak,type MealBreak} from "./mealBreaks";
+import {validateMealBreak,V3_MAX_CONTINUOUS_WORK_MINUTES,type MealBreak} from "./mealBreaks";
 import {
   validatePlannedRest,type PlannedRestWeekMember,
 } from "./plannedRest";
@@ -19,19 +19,20 @@ import {
 export const MONTH_DRAFT_PREFIX="schedule-engine:v2:schedule-month:v1:";
 const VERSION=1;
 const MAX_ASSIGNMENTS=20_000;
+const modernPolicy=(p:unknown):p is "v2"|"v3"=>p==="v2"||p==="v3";
 type ReadStorage=Pick<Storage,"getItem">;
 type WriteStorage=Pick<Storage,"getItem"|"setItem">;
 
 export type MonthlyDraftLoad=
   | {status:"loaded";assignments:WorkAssignment[];
-    mealBreaks:MealBreak[];mealBreakPolicy?:"v1"|"v2";hoursPolicy?:"rolling28";
+    mealBreaks:MealBreak[];mealBreakPolicy?:"v1"|"v2"|"v3";hoursPolicy?:"rolling28";
     functionalCoveragePolicy?:"qualified50";
     rotationRest?:PlannedRestWeekMember[];revision:string}
   | {status:"empty";assignments:null;revision:null}
   | {status:"invalid"|"unavailable";assignments:null;revision:null};
 export type MonthlyDraftSave=
   | {ok:true;revision:string;assignments:WorkAssignment[];
-    mealBreaks:MealBreak[];mealBreakPolicy?:"v1"|"v2";hoursPolicy?:"rolling28";
+    mealBreaks:MealBreak[];mealBreakPolicy?:"v1"|"v2"|"v3";hoursPolicy?:"rolling28";
     functionalCoveragePolicy?:"qualified50";
     rotationRest?:PlannedRestWeekMember[]}
   | {ok:false;code:"invalid"|"unavailable"|"conflict";message:string};
@@ -70,7 +71,8 @@ function validatedAssignments(input:unknown,year:number,month:number):WorkAssign
   return result;
 }
 
-function validSingleShiftMeals(assignments:readonly WorkAssignment[]):boolean {
+function validSingleShiftMeals(assignments:readonly WorkAssignment[],
+  policy:"v2"|"v3"="v2"):boolean {
   const days=new Set<string>();
   for(const shift of assignments){
     const key=shift.memberId+"|"+shift.date;
@@ -86,6 +88,9 @@ function validSingleShiftMeals(assignments:readonly WorkAssignment[]):boolean {
         clockMinutes(shift.mealBreak.start)!==60)return false;
       if(clockMinutes(shift.mealBreak.start)-
         clockMinutes(shift.start)<180)return false;
+      if(policy==="v3" && (
+        clockMinutes(shift.mealBreak.start)-clockMinutes(shift.start)>V3_MAX_CONTINUOUS_WORK_MINUTES ||
+        clockMinutes(shift.end)-clockMinutes(shift.mealBreak.end)>V3_MAX_CONTINUOUS_WORK_MINUTES))return false;
     }
   }
   return true;
@@ -125,13 +130,13 @@ export function loadMonthlyDraft(
     if(document.version!==VERSION||document.year!==year||document.month!==month)
       return {status:"invalid",assignments:null,revision:null};
     if(document.hoursPolicy!==undefined &&
-      (document.hoursPolicy!=="rolling28" || document.mealBreakPolicy!=="v2"))
+      (document.hoursPolicy!=="rolling28" || !modernPolicy(document.mealBreakPolicy)))
       return {status:"invalid",assignments:null,revision:null};
     const hoursPolicy=document.hoursPolicy==="rolling28"
       ?{hoursPolicy:"rolling28" as const}:{};
     if(document.functionalCoveragePolicy!==undefined &&
       (document.functionalCoveragePolicy!=="qualified50" ||
-      document.mealBreakPolicy!=="v2"))
+      !modernPolicy(document.mealBreakPolicy)))
       return {status:"invalid",assignments:null,revision:null};
     const functionalCoveragePolicy=document.functionalCoveragePolicy==="qualified50"
       ?{functionalCoveragePolicy:"qualified50" as const}:{};
@@ -144,17 +149,17 @@ export function loadMonthlyDraft(
     const rotationRest=document.rotationRest===undefined?undefined:
       validatePlannedRest(document.rotationRest,year,month,assignments);
     if(rotationRest===null || (rotationRest!==undefined &&
-      document.mealBreakPolicy!=="v2"))
+      !modernPolicy(document.mealBreakPolicy)))
       return {status:"invalid",assignments:null,revision:null};
     const restFields=rotationRest===undefined?{}:{rotationRest};
     if(document.mealBreakPolicy===undefined && document.mealBreaks===undefined)
       return {status:"loaded",assignments,mealBreaks:[],revision:raw};
-    if(document.mealBreakPolicy==="v2" &&
+    if(modernPolicy(document.mealBreakPolicy) &&
       document.mealBreaks===undefined){
-      if(!validSingleShiftMeals(assignments))
+      if(!validSingleShiftMeals(assignments,document.mealBreakPolicy))
         return {status:"invalid",assignments:null,revision:null};
       return {status:"loaded",assignments,mealBreaks:[],
-        mealBreakPolicy:"v2",...hoursPolicy,...functionalCoveragePolicy,
+        mealBreakPolicy:document.mealBreakPolicy,...hoursPolicy,...functionalCoveragePolicy,
         ...restFields,revision:raw};
     }
     if(document.mealBreakPolicy!=="v1")
@@ -173,7 +178,7 @@ export function loadMonthlyDraft(
 export function saveMonthlyDraft(
   storage:WriteStorage,year:number,month:number,
   input:unknown,expectedRevision:string|null,
-  mealBreaksInput:unknown=undefined,mealBreakPolicy:"v1"|"v2"|undefined=undefined,
+  mealBreaksInput:unknown=undefined,mealBreakPolicy:"v1"|"v2"|"v3"|undefined=undefined,
   hoursPolicy:"rolling28"|undefined=undefined,
   rotationRestInput:unknown=undefined,
   functionalCoveragePolicy:"qualified50"|undefined=undefined,
@@ -183,13 +188,13 @@ export function saveMonthlyDraft(
   if(assignments===null)
     return {ok:false,code:"invalid",message:"O horário contém turnos inválidos ou fora do mês selecionado."};
   if((functionalCoveragePolicy!==undefined &&
-      (functionalCoveragePolicy!=="qualified50"||mealBreakPolicy!=="v2"||
+      (functionalCoveragePolicy!=="qualified50"||!modernPolicy(mealBreakPolicy)||
         assignments.some(s=>s.role===undefined))) ||
     (functionalCoveragePolicy===undefined &&
       assignments.some(s=>s.role!==undefined)))
     return {ok:false,code:"invalid",message:
       "A proposta tem funções sem política de cobertura válida ou turnos sem função atribuída."};
-  if(rotationRestInput!==undefined && mealBreakPolicy!=="v2")
+  if(rotationRestInput!==undefined && !modernPolicy(mealBreakPolicy))
     return {ok:false,code:"invalid",message:
       "O descanso explícito só é suportado nas propostas com turnos V2."};
   const rotationRest=rotationRestInput===undefined?undefined:
@@ -198,14 +203,14 @@ export function saveMonthlyDraft(
     return {ok:false,code:"invalid",message:
       "A proposta contém descansos planeados inconsistentes com os turnos."};
   if(hoursPolicy!==undefined &&
-    (hoursPolicy!=="rolling28" || mealBreakPolicy!=="v2"))
+    (hoursPolicy!=="rolling28" || !modernPolicy(mealBreakPolicy)))
     return {ok:false,code:"invalid",message:"A política de horas da proposta é inválida."};
-  if(mealBreakPolicy==="v2" && !validSingleShiftMeals(assignments))
+  if(modernPolicy(mealBreakPolicy) && !validSingleShiftMeals(assignments,mealBreakPolicy))
     return {ok:false,code:"invalid",
       message:"Cada turno normal exige uma pausa válida dentro do turno."};
   if((mealBreakPolicy===undefined && mealBreaksInput!==undefined) ||
     (mealBreakPolicy==="v1" && mealBreaksInput===undefined) ||
-    (mealBreakPolicy==="v2" && mealBreaksInput!==undefined))
+    (modernPolicy(mealBreakPolicy) && mealBreaksInput!==undefined))
     return {ok:false,code:"invalid",message:"Faltam dados válidos de pausas da proposta."};
   const mealBreaks=mealBreakPolicy==="v1"
     ?validatedMealBreaks(mealBreaksInput,year,month):[];
@@ -219,7 +224,7 @@ export function saveMonthlyDraft(
   const revision=JSON.stringify({
     version:VERSION,year,month,assignments,
     ...(mealBreakPolicy==="v1"?{mealBreakPolicy,mealBreaks}:{}),
-    ...(mealBreakPolicy==="v2"?{mealBreakPolicy}:{}),
+    ...(modernPolicy(mealBreakPolicy)?{mealBreakPolicy}:{}),
     ...(hoursPolicy?{hoursPolicy}:{}),
     ...(functionalCoveragePolicy?{functionalCoveragePolicy}:{}),
     ...(rotationRest===undefined?{}:{rotationRest}),
