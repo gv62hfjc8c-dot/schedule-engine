@@ -23,10 +23,13 @@ test("A autenticação não simula uma sessão nem armazena credenciais", () => 
   assert.match(app, /onSubmit=\{handleSignIn\}/);
   assert.match(app, /event\.preventDefault\(\)/);
   assert.match(app, /setSignInError\(true\)/);
-  assert.equal(app.includes("localStorage"), false);
-  assert.equal(app.includes("sessionStorage"), false);
-  assert.equal(app.includes("document.cookie"), false);
-  assert.equal(app.includes("fetch("), false);
+  // Check ONLY the login component: configuration now offers explicit local backup.
+  const login=app.slice(app.indexOf("function WelcomePage()"),
+    app.indexOf("function Shell("));
+  assert.equal(login.includes("localStorage"), false);
+  assert.equal(login.includes("sessionStorage"), false);
+  assert.equal(login.includes("document.cookie"), false);
+  assert.equal(login.includes("fetch("), false);
 });
 
 test("Layout adapta-se a desktop, tablet e telemóvel sem largura fixa da página", () => {
