@@ -285,7 +285,7 @@ export function loadMonthlyDraftFromBrowser(year:number,month:number):MonthlyDra
 }
 export function saveMonthlyDraftToBrowser(
   year:number,month:number,assignments:unknown,expectedRevision:string|null,
-  mealBreaks?:unknown,mealBreakPolicy?:"v1"|"v2",
+  mealBreaks?:unknown,mealBreakPolicy?:"v1"|"v2"|"v3",
   hoursPolicy?:"rolling28",rotationRest?:unknown,
   functionalCoveragePolicy?:"qualified50"
 ):MonthlyDraftSave {
