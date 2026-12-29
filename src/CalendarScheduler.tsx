@@ -512,6 +512,8 @@ function MonthWorkspace({
           ?currentSaved.assignments:null,
         mealBreaks:legacyMealBreaks,
         mealBreakPolicy,hoursPolicy,
+        planningStartDate:currentSources.planningStart.status==="loaded"
+          ?currentSources.planningStart.date:null,
         functionalCoveragePolicy:activeFunctionalPolicy??null,
         plannedRest:visibleRestRecords,
         externalContext:currentSources.context.ok
@@ -541,6 +543,8 @@ function MonthWorkspace({
             ?originalSources.context.context:null,
           rollingHoursHistory:originalSources.hoursHistory.ok
             ?originalSources.hoursHistory.context:null,
+          planningStartDate:originalSources.planningStart.status==="loaded"
+            ?originalSources.planningStart.date:null,
         }:null,
       });
       const contents=JSON.stringify(snapshot,null,2);
