@@ -28,6 +28,7 @@ export interface MealDayResult {
 export function scheduleMealDay(
   requests:readonly MealDayRequest[],
   opening:readonly NumericOpening[],
+  maxContinuousWorkMinutes?:number,
 ):MealDayResult {
   const covered=new Uint8Array(1440);
   const open=new Uint8Array(1440);
@@ -39,7 +40,7 @@ export function scheduleMealDay(
     request,
     options:mealDayOptions(
       request.memberId,request.date,opening,request.workMinutes,
-      request.shortOpening
+      request.shortOpening,maxContinuousWorkMinutes
     ),
   }));
   // Workers with few available positions must be placed first.

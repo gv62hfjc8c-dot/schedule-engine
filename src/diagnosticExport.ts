@@ -38,6 +38,7 @@ export interface ReproductionSources {
   openingHours:WeeklyOpeningHours|null;
   externalContext:ExternalScheduleContext|null;
   rollingHoursHistory:ExternalScheduleContext|null;
+  planningStartDate?:string|null;
 }
 
 export interface ScheduleDiagnosticInput {
@@ -50,7 +51,8 @@ export interface ScheduleDiagnosticInput {
   assignments:readonly WorkAssignment[];
   savedAssignments:readonly WorkAssignment[]|null;
   mealBreaks:readonly MealBreak[];
-  mealBreakPolicy:"v1"|"v2"|null;
+  mealBreakPolicy:"v1"|"v2"|"v3"|null;
+  planningStartDate?:string|null;
   hoursPolicy:"rolling28"|null;
   functionalCoveragePolicy:"qualified50"|null;
   plannedRest:readonly PlannedRestWeekMember[];
@@ -161,7 +163,8 @@ function workdaySummary(
 export function buildScheduleDiagnostic(input:ScheduleDiagnosticInput) {
   const {byDay,byMember}=workdaySummary(input);
   const cycleLongDays=input.hoursPolicy==="rolling28" &&
-    input.mealBreakPolicy==="v2" && input.team && input.openingHours
+    (input.mealBreakPolicy==="v2" || input.mealBreakPolicy==="v3") &&
+    input.team && input.openingHours
     ?analyzeMonthlyFixedWorkdayLongDayFloor({
       year:input.year,month:input.month,
       team:input.team,openingHours:input.openingHours,
@@ -212,6 +215,7 @@ export function buildScheduleDiagnostic(input:ScheduleDiagnosticInput) {
     settingsMatchGeneratedPreview:input.settingsMatchGeneratedPreview,
     generationInputsAtCreation:input.generationInputSnapshot??null,
     configuration:{
+      planningStartDate:input.planningStartDate??null,
       team:input.team,
       openingHours:input.openingHours,
     },

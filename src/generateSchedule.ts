@@ -12,7 +12,7 @@ import {
   type WorkAssignment,
 } from "./workAssignments";
 import {REQUIRED_WEEKLY_MINUTES} from "./weeklyHours";
-import {effectiveMealDayCapacity} from "./mealBreaks";
+import {effectiveMealDayCapacity,V3_MAX_CONTINUOUS_WORK_MINUTES} from "./mealBreaks";
 import {scheduleMealDay,type MealDayRequest} from "./mealCoveragePlanner";
 import {shortOpeningDays} from "./shortOpenings";
 import {rollingWeekGuidance} from "./rollingHoursPlan";
@@ -45,7 +45,7 @@ import {analyzeFunctionalCapacity} from "./functionalCapacityAnalysis";
 export type GenerationInput=Omit<
   CertificationInput,"candidateAssignments"|"mealBreaks"|"mealBreakPolicy"
 > & {
-  mealBreakPolicy?:"v2";
+  mealBreakPolicy?:"v2"|"v3";
   /** Read-only history for rolling load guidance, never mutated or certified as an approval. */
   hoursHistory?:ExternalScheduleContext;
 };
@@ -85,7 +85,7 @@ export interface GenerationResult {
 
 const FATAL_INPUT_CODES=new Set<CertificationIssueCode>([
   "INVALID_PERIOD","INVALID_TEAM","NO_ACTIVE_MEMBERS",
-  "INVALID_REST_POLICY","INVALID_FUNCTIONAL_POLICY",
+  "INVALID_REST_POLICY","INVALID_FUNCTIONAL_POLICY","INVALID_PLANNING_START",
   "INVALID_OPENING_HOURS","INVALID_ASSIGNMENT","UNKNOWN_MEMBER",
   "INACTIVE_MEMBER","OUTSIDE_EDITABLE_PERIOD","OUTSIDE_CONTEXT_RANGE",
   "CONTEXT_IN_EDITABLE_PERIOD","INVALID_CONTEXT_DAY",
@@ -111,7 +111,7 @@ function availableDays(
   week:DateRange,
   editable:DateRange,
   hours:NonNullable<ReturnType<typeof validateWeeklyOpeningHours>["value"]>,
-  mealPolicy:"v2"|undefined,
+  mealPolicy:"v2"|"v3"|undefined,
   mealCapacityCache:Map<string,number>,
   shortDays:ReadonlySet<number>,
 ):DayPlan[] {
@@ -127,10 +127,11 @@ function availableDays(
       const totalOpen=intervals.reduce((sum,x)=>sum+x.end-x.start,0);
       let capacity=totalOpen;
       const shortOpening=shortDays.has(civilDayOfWeek(date));
-      if(mealPolicy==="v2" && !shortOpening && totalOpen>240){
-        const key=JSON.stringify(intervals);
+      if(mealPolicy!==undefined && !shortOpening && totalOpen>240){
+        const maxWork=mealPolicy==="v3"?V3_MAX_CONTINUOUS_WORK_MINUTES:undefined;
+        const key=JSON.stringify([intervals,mealPolicy]);
         const cached=mealCapacityCache.get(key);
-        capacity=cached??effectiveMealDayCapacity(intervals);
+        capacity=cached??effectiveMealDayCapacity(intervals,maxWork);
         if(cached===undefined)mealCapacityCache.set(key,capacity);
       }
       return {date,intervals,capacity,allocated:0,shortOpening};
@@ -709,7 +710,7 @@ export function generateSchedule(input:GenerationInput):GenerationResult {
   const activeMembers=team.value.members.filter(member=>member.active);
   const roleConfigured=activeMembers.some(m=>m.qualifiedRoles!==undefined);
   if(roleConfigured && (
-    input.mealBreakPolicy!=="v2" ||
+    (input.mealBreakPolicy!=="v2" && input.mealBreakPolicy!=="v3") ||
     activeMembers.some(m=>!m.qualifiedRoles?.length)
   ))return {
     status:"invalid_input",candidateAssignments:[],shortfalls:[],
@@ -791,7 +792,7 @@ export function generateSchedule(input:GenerationInput):GenerationResult {
       // reduce the count of >9h workdays only when unavoidable excess
       // minutes stay equal. This does not touch rest days, Sundays, 160h,
       // external context or the unchanged legacy allocator.
-      if(input.mealBreakPolicy==="v2" && input.hoursPolicy==="rolling28")
+      if(input.mealBreakPolicy!==undefined && input.hoursPolicy==="rolling28")
         balanceLongWorkdays(plans,true);
       // Include every colleague in the distribution, including legacy
       // members without a configured days-off count. Closed dates are not
@@ -814,7 +815,7 @@ export function generateSchedule(input:GenerationInput):GenerationResult {
         historicHours.set(member.id+"|"+plan.date,plan.allocated);
       for(const plan of plans){
         if(plan.allocated<=0)continue;
-        if(input.mealBreakPolicy==="v2"){
+        if(input.mealBreakPolicy!==undefined){
           cycleDayCapacities.set(member.id+"|"+plan.date,{
             capacity:plan.capacity,
             // A short opening is indivisible. Preserve full 5h Sundays
@@ -854,7 +855,7 @@ export function generateSchedule(input:GenerationInput):GenerationResult {
     for(const date of enumerateCivilDays(week))
       if(inRange(date,period))knownHourDates.add(date);
   }
-  if(input.mealBreakPolicy==="v2"){
+  if(input.mealBreakPolicy!==undefined){
     // All existing workdays are positioned together; an embedded meal
     // interval is never split into two separate shifts.
     const scheduleRequests=(requests:typeof requestsByDate):WorkAssignment[]=>{
@@ -866,7 +867,8 @@ export function generateSchedule(input:GenerationInput):GenerationResult {
           ...r,preferredStart:preferredStarts.get(
             r.memberId+"|"+r.weekIndex
           ),
-        })),day.intervals);
+        })),day.intervals,input.mealBreakPolicy==="v3"
+          ?V3_MAX_CONTINUOUS_WORK_MINUTES:undefined);
         assigned.push(...planned.assignments);
         for(const shift of planned.assignments){
           const weekIndex=Math.floor(daysBetween(
@@ -989,7 +991,8 @@ export function generateSchedule(input:GenerationInput):GenerationResult {
     }
   }
   const functionalCandidates=functionalCoveragePolicy
-    ?allocateFunctionalMonth(candidates,period,activeMembers,hours.value,functionalRoles)
+    ?allocateFunctionalMonth(candidates,period,activeMembers,hours.value,functionalRoles,
+        input.mealBreakPolicy==="v3"?V3_MAX_CONTINUOUS_WORK_MINUTES:undefined)
     :candidates;
   functionalCandidates.sort((a,b)=>a.date.localeCompare(b.date) ||
     a.memberId.localeCompare(b.memberId) || a.start.localeCompare(b.start));
@@ -1009,10 +1012,12 @@ export function generateSchedule(input:GenerationInput):GenerationResult {
   // PR96: improve effective coverage during meals AFTER cycle optimization.
   // Both the previous and proposed schedules are certified independently;
   // an absent role remains SOFT, not an unconfigured HARD minimum.
-  if(functionalCoveragePolicy && input.mealBreakPolicy==="v2"){
+  if(functionalCoveragePolicy && input.mealBreakPolicy!==undefined){
     const staggered=improveMealBreakStaggering({
       assignments:finalAssignments,period,openingHours:hours.value,
       members:activeMembers,roles:functionalRoles,
+      maxContinuousWorkMinutes:input.mealBreakPolicy==="v3"
+        ?V3_MAX_CONTINUOUS_WORK_MINUTES:undefined,
     });
     if(staggered.summary){
       const certificationInput={
