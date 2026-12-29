@@ -96,6 +96,51 @@ test("PR99: geração mensal com equipa anonimizada preserva cobertura com refei
   assert.ok(!result.certification.issues.some(i=>i.code==="CONTEXT_INCOMPLETE"));
 });
 
+test("PR99: regressão de janeiro com nove membros anonimizados",()=>{
+  // Same structural constraints as the January scenario; no real names or IDs.
+  const source=JSON.parse(readFileSync(
+    new URL("./fixtures/pr96-november-anonymized.json",import.meta.url),
+    "utf8",
+  )) as {openingHours:WeeklyOpeningHours};
+  const traits=[
+    {roles:["checkout","sales"],off:1,fixed:"wednesday",extra:0},
+    {roles:["sales"],off:1,fixed:"saturday",extra:0},
+    {roles:["sales"],off:1,fixed:"monday",extra:1},
+    {roles:["checkout"],off:2,fixed:"monday",extra:1},
+    {roles:["sales"],off:2,fixed:"friday",extra:1},
+    {roles:["checkout"],off:2,fixed:"friday",extra:1},
+    {roles:["checkout"],off:2,fixed:"tuesday",extra:1},
+    {roles:["sales"],off:2,fixed:"wednesday",extra:1},
+    {roles:["checkout"],off:2,fixed:"monday",extra:1},
+  ] as const;
+  const team:TeamRoster={members:traits.map((t,i)=>({
+    id:"00000000-0000-4000-8000-"+String(i+1).padStart(12,"0"),
+    name:"Colaborador "+String(i+1),active:true,
+    qualifiedRoles:[...t.roles],
+    weeklyDaysOff:t.off,fixedDaysOff:[t.fixed],
+    weekendRest:{minimumWeekdayDaysOffOnFullWeekend:t.extra},
+  }))};
+  const result=generateSchedule({
+    period:{mode:"monthly",year:2027,month:1},
+    team,openingHours:source.openingHours,
+    mealBreakPolicy:"v3",hoursPolicy:"rolling28",
+    planningStartDate:"2027-01-01",
+  });
+  assert.equal(result.status,"valid",JSON.stringify(result.certification.issues));
+  assert.equal(result.certification.issues.length,0);
+  assert.equal(result.dailyStaffing?.daysBelowTarget,0);
+  for(const a of result.candidateAssignments){
+    if(!a.mealBreak)continue;
+    assert.ok(minutes(a.mealBreak.start)-minutes(a.start)<=300);
+    assert.ok(minutes(a.end)-minutes(a.mealBreak.end)<=300);
+  }
+  const cycle=result.candidateAssignments.filter(a=>
+    a.date>="2027-01-04"&&a.date<"2027-02-01");
+  for(const member of team.members)
+    assert.equal(cycle.filter(a=>a.memberId===member.id)
+      .reduce((sum,a)=>sum+assignmentMinutes(a),0),9600);
+});
+
 test("PR99: data explícita persiste e ficheiros V3 rejeitam blocos longos",()=>{
   const store=new Map<string,string>();
   const storage={
