@@ -24,7 +24,7 @@ import {DayScheduleTimeline} from "./DayScheduleTimeline";
 import type {WeeklyOpeningHours} from "./operatingHours";
 import {moveTimelineAssignment,type TimelineMove} from "./timelineEditing";
 import {rebalanceWorkday} from "./workdayRebalancer";
-import {restRecordsFromRotation,validatePlannedRest,type PlannedRestWeekMember} from "./plannedRest";
+import {restRecordsFromRotation,reconcilePlannedRest,validatePlannedRest,type PlannedRestWeekMember} from "./plannedRest";
 import {evaluateDailyStaffing} from "./dailyStaffingBalance";
 import {
   buildScheduleDiagnostic,diagnosticFileName,type DiagnosticMode,
@@ -257,9 +257,12 @@ function MonthWorkspace({
     }):null;
   const formatHours=(minutes:number)=>
     (minutes/60).toLocaleString("pt-PT",{maximumFractionDigits:2})+" h";
-  const visibleRestRecords=preview?.rotation?.status==="planned"
+  const originalRestRecords=preview?.rotation?.status==="planned"
     ?restRecordsFromRotation(preview.rotation)
     :preview===null?savedRotationRest??[]:[];
+  const visibleRestRecords=manualEdit
+    ?reconcilePlannedRest(originalRestRecords,data)
+    :originalRestRecords;
   const previewRestDays=new Set<string>(
     selectedMemberId!==null && hasMonthProposal
       ?visibleRestRecords.filter(member=>member.memberId===selectedMemberId)
@@ -268,7 +271,7 @@ function MonthWorkspace({
   );
   const savedWeekendOverview=new Map<string,string[]>();
   if(preview===null)
-    for(const record of savedRotationRest??[]){
+    for(const record of visibleRestRecords){
       if(!record.fullWeekendOff)continue;
       const colleagues=savedWeekendOverview.get(record.weekStart)??[];
       colleagues.push(record.memberId);
@@ -675,9 +678,14 @@ function MonthWorkspace({
     }
     if(saved!==null &&
       !window.confirm("Substituir a proposta guardada deste mês? Os horários dos outros meses não serão alterados."))return;
-    const rest=preview?.rotation?.status==="planned"
-      ?restRecordsFromRotation(preview.rotation)
-      :preview===null?savedRotationRest??undefined:undefined;
+    const rest=manualEdit
+      ?reconcilePlannedRest(
+        preview?.rotation?.status==="planned"
+          ?restRecordsFromRotation(preview.rotation)
+          :savedRotationRest??[],candidates)
+      :preview?.rotation?.status==="planned"
+        ?restRecordsFromRotation(preview.rotation)
+        :preview===null?savedRotationRest??undefined:undefined;
     const result=saveMonthlyDraftToBrowser(
       year,month,candidates,revision,
       undefined,preview?"v3":savedPolicy??"v2",hoursPolicy,rest,activeFunctionalPolicy
