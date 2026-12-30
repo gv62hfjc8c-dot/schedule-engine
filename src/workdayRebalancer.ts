@@ -117,9 +117,9 @@ function preferredRole(
 }
 
 /**
- * Never remove an existing UNIQUE functional presence. The certification
- * target of 50% by qualification is SOFT, but an edit must not degrade the
- * role coverage previously achieved by the existing proposal.
+ * Count how much pre-existing unique functional presence a candidate would
+ * lose. Functional ratios are SOFT, so this is a quality penalty and never
+ * an invented HARD scheduling constraint.
  */
 function uniqueRoleSegments(
   original:WorkAssignment|null,others:readonly WorkAssignment[]
@@ -142,15 +142,19 @@ function uniqueRoleSegments(
   }
   return segments;
 }
-function retainsExistingRoleCoverage(
+function lostUniqueRoleMinutes(
   role:string|undefined,candidate:WorkAssignment|null,
   protectedSegments:readonly {start:number;end:number}[]
-):boolean {
-  if(protectedSegments.length===0)return true;
-  if(candidate===null || candidate.role!==role)return false;
+):number {
+  if(protectedSegments.length===0)return 0;
+  if(!candidate||candidate.role!==role)
+    return protectedSegments.reduce((sum,p)=>sum+p.end-p.start,0);
   const work=effectiveWorkIntervals(candidate);
-  return protectedSegments.every(segment=>work.some(part=>
-    part.start<=segment.start&&segment.end<=part.end));
+  let lost=0;
+  for(const segment of protectedSegments)
+    for(let minute=segment.start;minute<segment.end;minute++)
+      if(!work.some(p=>p.start<=minute&&minute<p.end))lost++;
+  return lost;
 }
 
 function optionsForDay(
@@ -160,9 +164,9 @@ function optionsForDay(
   isShort:boolean,maxChangeMinutes=Infinity
 ):Choice[] {
   const roleSegments=uniqueRoleSegments(original,others);
-  if(!willWork)return coversOpening(date,opening,others,null) &&
-    retainsExistingRoleCoverage(original?.role,null,roleSegments)
-    ?[{assignment:null,minutes:0,cost:original?20000:0}]:[];
+  if(!willWork)return coversOpening(date,opening,others,null)
+    ?[{assignment:null,minutes:0,cost:(original?20000:0)+
+      lostUniqueRoleMinutes(original?.role,null,roleSegments)*30}]:[];
   const weekday=opening.days[civilDayOfWeek(date)];
   if(weekday.intervals.length===0 ||
     member.fixedDaysOff?.includes(weekday.day))return [];
@@ -191,8 +195,7 @@ function optionsForDay(
     if(original && minutes===baselineMinutes)raw.unshift(original);
     for(const candidate of raw){
       const decorated=roleAdd(candidate);
-      if(!coversOpening(date,opening,others,decorated) ||
-        !retainsExistingRoleCoverage(original?.role,decorated,roleSegments))continue;
+      if(!coversOpening(date,opening,others,decorated))continue;
       const actual=assignmentMinutes(decorated);
       if(actual!==minutes)continue;
       const untouched=original!==null && same(original,decorated);
@@ -202,7 +205,8 @@ function optionsForDay(
         (original?Math.abs(clockMinutes(decorated.start)-
           clockMinutes(original.start)):0)+
         // Avoid producing additional very long days where alternatives exist.
-        Math.max(0,minutes-540)*20;
+        Math.max(0,minutes-540)*20+
+        lostUniqueRoleMinutes(original?.role,decorated,roleSegments)*30;
       const option={assignment:decorated,minutes,cost:changeCost};
       if(!best || option.cost<best.cost ||
         (option.cost===best.cost &&
@@ -452,10 +456,8 @@ export function rebalanceShiftLength(
     a.memberId!==original.memberId&&a.date===original.date);
   if(!coversOpening(original.date,parsedHours.value,others,resized))
     return {ok:false,message:"O redimensionamento deixaria a empresa sem cobertura nesse dia."};
-  const uniqueSegments=uniqueRoleSegments(original,others);
-  if(!retainsExistingRoleCoverage(original.role,resized,uniqueSegments))
-    return {ok:false,message:"O redimensionamento retiraria a única cobertura existente de uma função."};
-
+  // Role presence is an optimization preference, not a HARD reason to
+  // reject an otherwise certified user-requested resize.
   const scope=workdayPeriod(month,original.date);
   const dates=enumerateCivilDays(scope.range);
   const memberAssignments=assignments.filter(a=>a.memberId===original.memberId);
