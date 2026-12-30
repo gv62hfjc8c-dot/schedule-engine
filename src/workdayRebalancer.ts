@@ -10,7 +10,8 @@ import {
   mealDayOptions,V3_MAX_CONTINUOUS_WORK_MINUTES,
 } from "./mealBreaks";
 import {
-  assignmentMinutes,clockMinutes,effectiveWorkIntervals,type WorkAssignment,
+  assignmentMinutes,clockMinutes,effectiveWorkIntervals,
+  validateWorkAssignment,isWithinOpeningHours,type WorkAssignment,
 } from "./workAssignments";
 
 /**
@@ -385,4 +386,118 @@ export function rebalanceWorkday(input:WorkdayRebalanceInput):WorkdayRebalanceRe
     period:range,periodKind:scope.kind,
     targetMinutes:target,beforeMinutes:totalBefore,afterMinutes:target,
   };
+}
+
+/**
+ * Resize ONE existing shift and compensate its changed minutes only across
+ * the employee's OTHER EXISTING workdays. Never adds a workday or edits a
+ * colleague. A user-resized bar is a fixed decision for this operation.
+ */
+export interface ShiftLengthRebalanceInput {
+  original:WorkAssignment;
+  resized:WorkAssignment;
+  assignments:readonly WorkAssignment[];
+  certification:Omit<CertificationInput,"candidateAssignments">;
+}
+export function rebalanceShiftLength(
+  input:ShiftLengthRebalanceInput,
+):WorkdayRebalanceResult {
+  const {original,resized,assignments}=input;
+  if(original.date!==resized.date ||
+    original.memberId!==resized.memberId ||
+    !validateWorkAssignment(resized))
+    return {ok:false,message:"O redimensionamento tem dados inválidos."};
+  let month:ReturnType<typeof resolvePlanningPeriod>;
+  try{
+    if(input.certification.period.mode!=="monthly")throw Error("monthly");
+    month=resolvePlanningPeriod(input.certification.period);
+    if(!inRange(original.date,month))throw Error("outside");
+  }catch{return {ok:false,message:"O turno não pertence ao mês editável."};}
+  const parsedTeam=validateTeamRoster(input.certification.team);
+  const parsedHours=validateWeeklyOpeningHours(input.certification.openingHours);
+  if(!parsedTeam.valid||!parsedHours.valid)
+    return {ok:false,message:"A configuração da equipa ou do funcionamento não é válida."};
+  const member=parsedTeam.value.members.find(m=>
+    m.id===original.memberId&&m.active);
+  if(!member)
+    return {ok:false,message:"O colaborador não está ativo."};
+  const policy=input.certification.mealBreakPolicy;
+  if(policy!=="v2"&&policy!=="v3")
+    return {ok:false,message:"Redimensionar turnos exige pausas V2/V3."};
+  if(!isWithinOpeningHours(resized,parsedHours.value))
+    return {ok:false,message:"A nova entrada ou saída ultrapassa o funcionamento da empresa."};
+  if(assignmentMinutes(resized)===assignmentMinutes(original))
+    return {ok:false,message:"Este movimento não altera a duração do trabalho."};
+  if(!assignments.some(a=>same(a,original)))
+    return {ok:false,message:"Este turno já foi alterado. Seleciona a barra atual."};
+  const baseline=certifySchedule({...input.certification,
+    candidateAssignments:assignments});
+  if(baseline.status!=="valid")
+    return {ok:false,message:"A proposta atual tem conflitos; corrige-os antes de ajustar a duração.",
+      issues:baseline.issues};
+
+  const others=assignments.filter(a=>
+    a.memberId!==original.memberId&&a.date===original.date);
+  if(!coversOpening(original.date,parsedHours.value,others,resized))
+    return {ok:false,message:"O redimensionamento deixaria a empresa sem cobertura nesse dia."};
+  const uniqueSegments=uniqueRoleSegments(original,others);
+  if(!retainsExistingRoleCoverage(original.role,resized,uniqueSegments))
+    return {ok:false,message:"O redimensionamento retiraria a única cobertura existente de uma função."};
+
+  const scope=workdayPeriod(month,original.date);
+  const dates=enumerateCivilDays(scope.range);
+  const memberAssignments=assignments.filter(a=>a.memberId===original.memberId);
+  const byDate=new Map(memberAssignments.map(a=>[a.date,a]));
+  const beforeMinutes=dates.reduce((sum,date)=>{
+    const a=byDate.get(date);
+    return sum+(a?assignmentMinutes(a):0);
+  },0);
+  const target=scope.kind==="28d"?CYCLE_REFERENCE_MINUTES:beforeMinutes;
+  const short=shortOpeningDays(parsedHours.value);
+  const otherByDay=new Map<string,WorkAssignment[]>();
+  for(const a of assignments.filter(a=>a.memberId!==original.memberId)){
+    const group=otherByDay.get(a.date)??[];
+    group.push(a);otherByDay.set(a.date,group);
+  }
+  const functional=input.certification.functionalCoveragePolicy==="qualified50";
+  const choices:Choice[][]=[];
+  for(const date of dates){
+    const shift=byDate.get(date)??null;
+    const colleagues=otherByDay.get(date)??[];
+    if(date===original.date){
+      choices.push([{assignment:resized,minutes:assignmentMinutes(resized),cost:0}]);
+      continue;
+    }
+    const variants=optionsForDay(date,member,parsedHours.value,shift,
+      colleagues,shift!==null,policy,functional,
+      short.has(civilDayOfWeek(date)));
+    if(variants.length===0)
+      return {ok:false,message:"Não existem turnos alternativos válidos nos dias já trabalhados."};
+    choices.push(variants);
+  }
+  const solved=solveTotal(choices,target);
+  if(!solved)return {ok:false,message:
+    scope.kind==="28d"
+      ?"Não foi possível compensar as horas nos turnos já existentes e manter 160h no ciclo; nenhum novo dia foi criado."
+      :"O período é parcial e não dispõe de turnos existentes suficientes para compensar a diferença."};
+  const replacements=dates.map((date,index)=>solved.choices[index].assignment)
+    .filter((shift):shift is WorkAssignment=>shift!==null);
+  const untouched=assignments.filter(a=>
+    a.memberId!==original.memberId||!inRange(a.date,scope.range));
+  const result=[...untouched,...replacements].sort((a,b)=>
+    a.date.localeCompare(b.date)||a.memberId.localeCompare(b.memberId));
+  const cert=certifySchedule({...input.certification,
+    candidateAssignments:result});
+  if(cert.status!=="valid")
+    return {ok:false,message:
+      "O novo horário violaria uma regra obrigatória. Não foi aplicada nenhuma alteração.",
+      issues:cert.issues};
+  const changes:WorkdayChange[]=dates.flatMap((date,index)=>{
+    const before=byDate.get(date)??null;
+    const after=solved.choices[index].assignment;
+    return same(before,after)?[]:[{date,before,after}];
+  });
+  return {ok:true,assignments:result,changes,
+    period:scope.range,periodKind:scope.kind,
+    targetMinutes:target,beforeMinutes,afterMinutes:target};
 }
