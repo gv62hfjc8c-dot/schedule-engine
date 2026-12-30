@@ -466,10 +466,29 @@ export function rebalanceShiftLength(
 
   const others=assignments.filter(a=>
     a.memberId!==original.memberId&&a.date===original.date);
-  if(!coversOpening(original.date,parsedHours.value,others,resized))
-    return {ok:false,message:"O redimensionamento deixaria a empresa sem cobertura nesse dia."};
-  // Role presence is an optimization preference, not a HARD reason to
-  // reject an otherwise certified user-requested resize.
+  // A change of entry/exit may invalidate the old meal position under V3.
+  // Search valid ONE-HOUR embedded meal placements automatically, keeping
+  // the user-requested entry/exit fixed. Never split the shift in two.
+  const dayWindows=parsedHours.value.days[civilDayOfWeek(original.date)]
+    .intervals.map(i=>({start:clockMinutes(i.start),end:clockMinutes(i.end)}));
+  const shortDay=shortOpeningDays(parsedHours.value)
+    .has(civilDayOfWeek(original.date));
+  const possibleResized=mealDayOptions(
+    original.memberId,original.date,dayWindows,assignmentMinutes(resized),
+    shortDay,policy==="v3"?V3_MAX_CONTINUOUS_WORK_MINUTES:undefined
+  ).filter(a=>a.start===resized.start&&a.end===resized.end)
+    .map(a=>original.role===undefined?a:{...a,role:original.role})
+    .filter(a=>coversOpening(original.date,parsedHours.value,others,a));
+  const mealDistance=(a:WorkAssignment)=>
+    original.mealBreak&&a.mealBreak
+      ?Math.abs(clockMinutes(a.mealBreak.start)-
+        clockMinutes(original.mealBreak.start)):0;
+  possibleResized.sort((a,b)=>mealDistance(a)-mealDistance(b)||
+    JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  if(possibleResized.length===0)
+    return {ok:false,message:
+      "Este redimensionamento não permite uma pausa V3 válida e cobertura contínua. Experimenta 15 minutos no sentido contrário ou ajusta outro turno."};
+  // Functional 50% is a SOFT quality objective, never a rejection condition.
   const scope=workdayPeriod(month,original.date);
   const dates=enumerateCivilDays(scope.range);
   const memberAssignments=assignments.filter(a=>a.memberId===original.memberId);
@@ -493,7 +512,8 @@ export function rebalanceShiftLength(
     const shift=byDate.get(date)??null;
     const colleagues=otherByDay.get(date)??[];
     if(date===original.date){
-      choices.push([{assignment:resized,minutes:assignmentMinutes(resized),cost:0}]);
+      choices.push([{assignment:possibleResized[0],
+        minutes:assignmentMinutes(resized),cost:0}]);
       continue;
     }
     const variants=optionsForDay(date,member,parsedHours.value,shift,
@@ -508,26 +528,35 @@ export function rebalanceShiftLength(
     scope.kind==="28d"
       ?"Não foi possível compensar as horas nos turnos já existentes e manter 160h no ciclo; nenhum novo dia foi criado."
       :"O período é parcial e não dispõe de turnos existentes suficientes para compensar a diferença."};
-  const replacements=dates.map((date,index)=>solved.choices[index].assignment)
-    .filter((shift):shift is WorkAssignment=>shift!==null);
+  const dayIndex=dates.indexOf(original.date);
   const untouched=assignments.filter(a=>
     a.memberId!==original.memberId||!inRange(a.date,scope.range));
-  const result=[...untouched,...replacements].sort((a,b)=>
-    a.date.localeCompare(b.date)||a.memberId.localeCompare(b.memberId));
-  const cert=certifySchedule({...input.certification,
-    candidateAssignments:result});
-  if(cert.status!=="valid")
-    return {ok:false,message:
-      "O novo horário violaria uma regra obrigatória. Não foi aplicada nenhuma alteração.",
-      issues:cert.issues};
-  const changes:WorkdayChange[]=dates.flatMap((date,index)=>{
-    const before=byDate.get(date)??null;
-    const after=solved.choices[index].assignment;
-    return same(before,after)?[]:[{date,before,after}];
-  });
-  return {ok:true,assignments:result,changes,
-    period:scope.range,periodKind:scope.kind,
-    targetMinutes:target,beforeMinutes,afterMinutes:target,
-    manualNonWorkExceptions:validateManualNonWorkExceptions(
-      input.certification.manualNonWorkExceptions,month,assignments)??[]};
+  let firstIssues:CertificationIssue[]|undefined;
+  for(const mealAdjusted of possibleResized){
+    const choicesForCandidate=solved.choices.map((choice,index)=>
+      index===dayIndex?mealAdjusted:choice.assignment)
+      .filter((shift):shift is WorkAssignment=>shift!==null);
+    const result=[...untouched,...choicesForCandidate].sort((a,b)=>
+      a.date.localeCompare(b.date)||a.memberId.localeCompare(b.memberId));
+    const cert=certifySchedule({...input.certification,
+      candidateAssignments:result});
+    if(cert.status!=="valid"){
+      firstIssues??=cert.issues;
+      continue;
+    }
+    const changes:WorkdayChange[]=dates.flatMap((date,index)=>{
+      const before=byDate.get(date)??null;
+      const after=index===dayIndex?mealAdjusted:solved.choices[index].assignment;
+      return same(before,after)?[]:[{date,before,after}];
+    });
+    return {ok:true,assignments:result,changes,
+      period:scope.range,periodKind:scope.kind,
+      targetMinutes:target,beforeMinutes,afterMinutes:target,
+      manualNonWorkExceptions:validateManualNonWorkExceptions(
+        input.certification.manualNonWorkExceptions,month,assignments)??[]};
+  }
+  return {ok:false,message:
+    "Não foi possível redimensionar e reposicionar a pausa sem violar uma regra obrigatória. Os turnos não foram alterados.",
+    ...(firstIssues?{issues:firstIssues}:{}),
+  };
 }
