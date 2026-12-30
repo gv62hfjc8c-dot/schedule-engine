@@ -242,9 +242,10 @@ export function rebalanceWorkday(input:WorkdayRebalanceInput):WorkdayRebalanceRe
   const range=scope.range;
   const dates=enumerateCivilDays(range);
   const originalByDate=new Map(source.map(s=>[s.date,s]));
-  const totalBefore=dates.reduce((sum,d)=>
-    sum+assignmentMinutes(originalByDate.get(d)!) *
-      Number(originalByDate.has(d)),0);
+  const totalBefore=dates.reduce((sum,d)=>{
+    const shift=originalByDate.get(d);
+    return sum+(shift?assignmentMinutes(shift):0);
+  },0);
   const target=scope.kind==="28d"?CYCLE_REFERENCE_MINUTES:totalBefore;
   const dayOfWeek=civilDayOfWeek(date);
   const weekStart=addCivilDays(date,-dayOfWeek);
