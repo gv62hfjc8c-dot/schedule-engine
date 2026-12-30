@@ -6,6 +6,7 @@ import {enumerateCivilDays,resolvePlanningPeriod,civilDayOfWeek} from "../src/sc
 import {assignmentMinutes,type WorkAssignment} from "../src/workAssignments";
 import type {TeamRoster} from "../src/team";
 import type {WeeklyOpeningHours} from "../src/operatingHours";
+import {reconcilePlannedRest,validatePlannedRest} from "../src/plannedRest";
 
 const A="1a2b3c4d-3333-4444-8aaa-123456789abc";
 const B="1a2b3c4d-3333-4444-8aaa-123456789abd";
@@ -81,6 +82,15 @@ test("PR102: trabalhar no domingo força turno integral e compensa até 160h nou
   assert.equal(certifySchedule({...base.certification,
     candidateAssignments:result.assignments}).status,"valid");
   untouchedColleagues(base.assignments,result.assignments);
+  const oldRest=[{
+    memberId:A,weekStart:"2027-01-04",
+    daysWithoutWork:["2027-01-09","2027-01-10"],
+    fullWeekendOff:true,
+  }];
+  const updatedRest=reconcilePlannedRest(oldRest,result.assignments);
+  assert.equal(updatedRest[0].daysWithoutWork.includes("2027-01-10"),false);
+  assert.equal(updatedRest[0].fullWeekendOff,false);
+  assert.ok(validatePlannedRest(updatedRest,2027,1,result.assignments));
   assert.equal(JSON.stringify(base.assignments),old,"entrada não foi modificada");
 });
 
