@@ -316,6 +316,10 @@ export function rebalanceWorkday(input:WorkdayRebalanceInput):WorkdayRebalanceRe
     // The policy is exact on complete civil weeks; avoid manufacturing a
     // different number of working days during an ordinary Sunday edit.
     selectedWeek.length===7;
+  if(!works && mustSwap)
+    return {ok:false,message:
+      "Esta proposta exige exatamente "+member.weeklyDaysOff+
+      " dias de descanso nesta semana. Retirar o turno sem criar outro dia de trabalho aumentaria as folgas e contrariaria a regra HARD atual. Não foi acrescentado nenhum turno. Para permitir compensação apenas nas jornadas existentes, é necessário rever a política de folgas exatas."};
   // Removing a shift must NEVER silently create a new workday elsewhere.
   // Adding a day may swap an existing workday to respect exact weekly rest.
   const swaps=works && mustSwap?alternatives.slice(0,LIMIT_PATTERNS):[null];
