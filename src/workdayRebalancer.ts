@@ -318,10 +318,14 @@ export function rebalanceWorkday(input:WorkdayRebalanceInput):WorkdayRebalanceRe
       member.fixedDaysOff?.includes(weekday.day)))return false;
     return true;
   });
-  const mustSwap=member.weeklyDaysOff!==undefined &&
-    // The policy is exact on complete civil weeks; avoid manufacturing a
-    // different number of working days during an ordinary Sunday edit.
-    selectedWeek.length===7;
+  const workedWeekDates=new Set(source.filter(a=>
+    selectedWeek.includes(a.date)).map(a=>a.date));
+  const currentDaysOff=7-workedWeekDates.size;
+  // Adding a day while the member already has explicit extra rest should
+  // consume that allowance instead of needlessly removing another shift.
+  const mustSwap=works && member.weeklyDaysOff!==undefined &&
+    selectedWeek.length===7 &&
+    currentDaysOff<=member.weeklyDaysOff;
   // An explicit manual no-work day is recorded as a limited exception to
   // the exact weekly count, not a global relaxation of the HARD rule.
   // Removing a shift must NEVER silently create a new workday elsewhere.
