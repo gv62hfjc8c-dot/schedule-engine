@@ -840,3 +840,30 @@
   font-size: 12px;
   line-height: 1.5;
 }
+
+.daily-detail-toast {
+  position: fixed;
+  z-index: 1000;
+  right: max(14px, env(safe-area-inset-right));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  width: min(460px, calc(100vw - 28px));
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  box-shadow: 0 12px 30px rgba(0,0,0,.4);
+}
+.daily-detail-toast span { flex: 1; }
+.daily-detail-toast button {
+  appearance: none;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  padding: 0 5px;
+  cursor: pointer;
+  font-size: 24px;
+  line-height: 1;
+}
+.daily-detail-toast button:focus-visible { outline: 3px solid #fff4bb; }
+.daily-member-feedback.is-success { color: #b7eee0; }
