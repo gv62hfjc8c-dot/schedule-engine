@@ -1,0 +1,339 @@
+import {certifySchedule,type CertificationInput,type CertificationIssue} from "./certifySchedule";
+import {validateTeamRoster,type TeamMember} from "./team";
+import {validateWeeklyOpeningHours,type WeeklyOpeningHours} from "./operatingHours";
+import {
+  addCivilDays,civilDayOfWeek,enumerateCivilDays,inRange,
+  resolvePlanningPeriod,type DateRange,
+} from "./schedulePeriods";
+import {shortOpeningDays} from "./shortOpenings";
+import {
+  mealDayOptions,V3_MAX_CONTINUOUS_WORK_MINUTES,
+} from "./mealBreaks";
+import {
+  assignmentMinutes,clockMinutes,effectiveWorkIntervals,type WorkAssignment,
+} from "./workAssignments";
+
+/**
+ * PR102 experiment: one person's workday presence is an immutable decision
+ * for this edit. Rebalance only that person's assignments INSIDE the editable
+ * month (normally a complete 28-day block). All colleagues and adjacent
+ * months are read-only. Independent certification makes the final decision.
+ *
+ * The 160h/28d reference is a scheduling objective, not payroll/legal proof.
+ * Failing to find a viable solution must never change the user's schedule.
+ */
+export interface WorkdayRebalanceInput {
+  date:string;
+  memberId:string;
+  works:boolean;
+  assignments:readonly WorkAssignment[];
+  certification:Omit<CertificationInput,"candidateAssignments">;
+  /** User decisions during this editing session; auto-swaps are not locked. */
+  lockedWorkdays?:Readonly<Record<string,boolean>>;
+}
+export interface WorkdayChange {
+  date:string;
+  before:WorkAssignment|null;
+  after:WorkAssignment|null;
+}
+export interface WorkdayRebalanceSuccess {
+  ok:true;
+  assignments:WorkAssignment[];
+  changes:WorkdayChange[];
+  period:DateRange;
+  targetMinutes:number;
+  beforeMinutes:number;
+  afterMinutes:number;
+  periodKind:"28d"|"partial";
+}
+export type WorkdayRebalanceResult=WorkdayRebalanceSuccess | {
+  ok:false;
+  message:string;
+  issues?:CertificationIssue[];
+};
+
+interface Choice {assignment:WorkAssignment|null; minutes:number; cost:number}
+interface Node {cost:number;previous:Node|null;choice:Choice|null}
+const STEP=15;
+const MIN_NORMAL_MINUTES=180;
+const MAX_STATES=1000;
+const CYCLE_REFERENCE_MINUTES=9600;
+const LIMIT_PATTERNS=10;
+const same=(a:WorkAssignment|null,b:WorkAssignment|null)=>
+  JSON.stringify(a)===JSON.stringify(b);
+
+function workdayPeriod(month:DateRange,date:string):{
+  range:DateRange;kind:"28d"|"partial";
+}{
+  const firstMonday=addCivilDays(month.start,(7-civilDayOfWeek(month.start))%7);
+  const cycleEnd=addCivilDays(firstMonday,28);
+  if(cycleEnd<=month.endExclusive){
+    if(date>=firstMonday && date<cycleEnd)
+      return {range:{start:firstMonday,endExclusive:cycleEnd},kind:"28d"};
+    if(date<firstMonday)
+      return {range:{start:month.start,endExclusive:firstMonday},kind:"partial"};
+    return {range:{start:cycleEnd,endExclusive:month.endExclusive},kind:"partial"};
+  }
+  // 28-day months beginning on non-Monday have no complete civil-week cycle.
+  return {range:{start:month.start,endExclusive:month.endExclusive},kind:"partial"};
+}
+
+function coversOpening(
+  day:string,opening:WeeklyOpeningHours,others:readonly WorkAssignment[],
+  candidate:WorkAssignment|null
+):boolean {
+  const intervals=opening.days[civilDayOfWeek(day)].intervals;
+  if(intervals.length===0)return true;
+  const pieces=[...others,...(candidate?[candidate]:[])]
+    .flatMap(effectiveWorkIntervals).sort((a,b)=>a.start-b.start);
+  for(const window of intervals){
+    let cursor=clockMinutes(window.start);
+    const end=clockMinutes(window.end);
+    for(const piece of pieces){
+      if(piece.end<=cursor||piece.start>=end)continue;
+      if(piece.start>cursor)return false;
+      cursor=Math.min(end,Math.max(cursor,piece.end));
+      if(cursor>=end)break;
+    }
+    if(cursor<end)return false;
+  }
+  return true;
+}
+
+function preferredRole(
+  member:TeamMember,original:WorkAssignment|null,
+  others:readonly WorkAssignment[],functional:boolean
+):string|undefined {
+  if(!functional)return undefined;
+  if(original?.role&&member.qualifiedRoles?.includes(original.role))
+    return original.role;
+  const roles=member.qualifiedRoles??[];
+  // A qualified role with less scheduled coverage is preferred, but this
+  // is a SOFT tie-breaker, not a fictional guarantee of 50% presence.
+  return [...roles].sort((a,b)=>
+    others.filter(s=>s.role===a).length-others.filter(s=>s.role===b).length ||
+    a.localeCompare(b))[0];
+}
+
+function optionsForDay(
+  date:string,member:TeamMember,opening:WeeklyOpeningHours,
+  original:WorkAssignment|null,others:readonly WorkAssignment[],
+  willWork:boolean,policy:"v2"|"v3",functional:boolean,
+  isShort:boolean
+):Choice[] {
+  if(!willWork)return coversOpening(date,opening,others,null)
+    ?[{assignment:null,minutes:0,cost:original?20000:0}]:[];
+  const weekday=opening.days[civilDayOfWeek(date)];
+  if(weekday.intervals.length===0 ||
+    member.fixedDaysOff?.includes(weekday.day))return [];
+  const windows=weekday.intervals.map(w=>({
+    start:clockMinutes(w.start),end:clockMinutes(w.end),
+  }));
+  const totalOpen=windows.reduce((sum,w)=>sum+w.end-w.start,0);
+  const role=preferredRole(member,original,others,functional);
+  if(functional&&!role)return [];
+  const roleAdd=(a:WorkAssignment):WorkAssignment=>
+    role===undefined?a:{...a,role};
+  const baselineMinutes=original?assignmentMinutes(original):0;
+  const bestByMinutes=new Map<number,Choice>();
+  const minutesToTry=isShort?[totalOpen]:Array.from({
+    length:Math.ceil(totalOpen/STEP),
+  },(_,index)=>(index+1)*STEP).filter(v=>v>=MIN_NORMAL_MINUTES && v<=totalOpen);
+  if(original && !minutesToTry.includes(baselineMinutes))
+    minutesToTry.push(baselineMinutes);
+  const maxContinuous=policy==="v3"?V3_MAX_CONTINUOUS_WORK_MINUTES:undefined;
+  for(const minutes of minutesToTry){
+    let best:Choice|null=null;
+    const raw=mealDayOptions(member.id,date,windows,minutes,isShort,
+      maxContinuous);
+    if(original && minutes===baselineMinutes)raw.unshift(original);
+    for(const candidate of raw){
+      const decorated=roleAdd(candidate);
+      if(!coversOpening(date,opening,others,decorated))continue;
+      const actual=assignmentMinutes(decorated);
+      if(actual!==minutes)continue;
+      const untouched=original!==null && same(original,decorated);
+      const changeCost=untouched?0:
+        (original?3000:20000)+
+        Math.abs(minutes-baselineMinutes)*4+
+        (original?Math.abs(clockMinutes(decorated.start)-
+          clockMinutes(original.start)):0)+
+        // Avoid producing additional very long days where alternatives exist.
+        Math.max(0,minutes-540)*20;
+      const option={assignment:decorated,minutes,cost:changeCost};
+      if(!best || option.cost<best.cost ||
+        (option.cost===best.cost &&
+          (option.assignment!.start<best.assignment!.start ||
+            (option.assignment!.start===best.assignment!.start &&
+              JSON.stringify(option.assignment)<JSON.stringify(best.assignment)))))
+        best=option;
+    }
+    if(best)bestByMinutes.set(minutes,best);
+  }
+  return [...bestByMinutes.values()].sort((a,b)=>a.cost-b.cost||
+    a.minutes-b.minutes);
+}
+
+function solveTotal(options:readonly Choice[][],goal:number):{
+  choices:Choice[];cost:number;
+}|null{
+  let states=new Map<number,Node>([[0,{cost:0,previous:null,choice:null}]]);
+  for(const day of options){
+    const next=new Map<number,Node>();
+    for(const [total,prior] of states)
+      for(const choice of day){
+        const sum=total+choice.minutes;
+        if(sum>goal)continue;
+        const cost=prior.cost+choice.cost;
+        const current=next.get(sum);
+        if(!current||cost<current.cost)
+          next.set(sum,{cost,previous:prior,choice});
+      }
+    if(next.size>MAX_STATES)return null;
+    states=next;
+    if(states.size===0)return null;
+  }
+  let node=states.get(goal);
+  if(!node)return null;
+  const cost=node.cost;
+  const choices:Choice[]=[];
+  while(node.choice){
+    choices.push(node.choice);
+    node=node.previous!;
+  }
+  choices.reverse();
+  return {choices,cost};
+}
+function dayKey(memberId:string,date:string):string {
+  return memberId+"|"+date;
+}
+
+export function rebalanceWorkday(input:WorkdayRebalanceInput):WorkdayRebalanceResult {
+  const {date,memberId,works,assignments}=input;
+  let month:ReturnType<typeof resolvePlanningPeriod>;
+  try{
+    if(input.certification.period.mode!=="monthly")throw Error("monthly required");
+    month=resolvePlanningPeriod(input.certification.period);
+    if(!inRange(date,month))throw Error("outside month");
+  }catch{return {ok:false,message:"Seleciona uma data do mês editável."};}
+  const parsedTeam=validateTeamRoster(input.certification.team);
+  const parsedHours=validateWeeklyOpeningHours(input.certification.openingHours);
+  if(!parsedTeam.valid||!parsedHours.valid)
+    return {ok:false,message:"Verifica primeiro a configuração da equipa e do funcionamento."};
+  const member=parsedTeam.value.members.find(m=>m.id===memberId&&m.active);
+  if(!member)return {ok:false,message:"O colaborador não está ativo nesta equipa."};
+  const policy=input.certification.mealBreakPolicy;
+  if(policy!=="v2"&&policy!=="v3")
+    return {ok:false,message:"Esta edição exige uma proposta com pausas integradas V2 ou V3."};
+  const baseline=certifySchedule({...input.certification,
+    candidateAssignments:assignments});
+  if(baseline.status!=="valid")
+    return {ok:false,message:"Corrige os conflitos da proposta antes de recalcular os dias de trabalho.",
+      issues:baseline.issues};
+
+  const source=assignments.filter(a=>a.memberId===memberId);
+  if(source.some(a=>source.filter(b=>b.date===a.date).length>1))
+    return {ok:false,message:"O colaborador tem mais de um turno no mesmo dia."};
+  const current=source.find(a=>a.date===date)??null;
+  if(Boolean(current)===works)
+    return {ok:false,message:"Esse estado já está atribuído ao colaborador."};
+  const locked=input.lockedWorkdays??{};
+  const scope=workdayPeriod(month,date);
+  const range=scope.range;
+  const dates=enumerateCivilDays(range);
+  const originalByDate=new Map(source.map(s=>[s.date,s]));
+  const totalBefore=dates.reduce((sum,d)=>
+    sum+assignmentMinutes(originalByDate.get(d)!) *
+      Number(originalByDate.has(d)),0);
+  const target=scope.kind==="28d"?CYCLE_REFERENCE_MINUTES:totalBefore;
+  const dayOfWeek=civilDayOfWeek(date);
+  const weekStart=addCivilDays(date,-dayOfWeek);
+  const selectedWeek=dates.filter(day=>day>=weekStart &&
+    day<addCivilDays(weekStart,7));
+  const alternatives=selectedWeek.filter(otherDate=>{
+    if(otherDate===date || locked[dayKey(memberId,otherDate)]!==undefined)
+      return false;
+    const original=originalByDate.has(otherDate);
+    if(original===!works)return false;
+    const weekday=parsedHours.value.days[civilDayOfWeek(otherDate)];
+    if(!works&&(weekday.intervals.length===0 ||
+      member.fixedDaysOff?.includes(weekday.day)))return false;
+    return true;
+  });
+  const mustSwap=member.weeklyDaysOff!==undefined &&
+    // The policy is exact on complete civil weeks; avoid manufacturing a
+    // different number of working days during an ordinary Sunday edit.
+    selectedWeek.length===7;
+  const swaps=mustSwap?alternatives.slice(0,LIMIT_PATTERNS):[null];
+  if(swaps.length===0)
+    return {ok:false,message:works
+      ?"Não existe outro dia de trabalho substituível nesta semana sem contrariar os descansos definidos."
+      :"Não existe um dia livre elegível na mesma semana para compensar a retirada deste turno."};
+
+  const short=shortOpeningDays(parsedHours.value);
+  const othersByDate=new Map<string,WorkAssignment[]>();
+  for(const entry of assignments){
+    if(entry.memberId===memberId)continue;
+    const arr=othersByDate.get(entry.date)??[];
+    arr.push(entry);othersByDate.set(entry.date,arr);
+  }
+  const functional=input.certification.functionalCoveragePolicy==="qualified50";
+  const fixedStatus=new Map<string,boolean>();
+  for(const day of dates){
+    if(day===date)fixedStatus.set(day,works);
+    else if(locked[dayKey(memberId,day)]!==undefined)
+      fixedStatus.set(day,locked[dayKey(memberId,day)]);
+  }
+  let winner:{assignments:WorkAssignment[];cost:number;changes:WorkdayChange[]}|null=null;
+  let firstIssues:CertificationIssue[]|undefined;
+  for(const swapDate of swaps){
+    const desired=new Map(fixedStatus);
+    if(swapDate!==null)desired.set(swapDate,!works);
+    const options:Choice[][]=[];
+    let impossible=false;
+    for(const day of dates){
+      const original=originalByDate.get(day)??null;
+      const isWorking=desired.get(day)??Boolean(original);
+      const choices=optionsForDay(day,member,parsedHours.value,original,
+        othersByDate.get(day)??[],isWorking,policy,functional,
+        short.has(civilDayOfWeek(day)));
+      if(choices.length===0){impossible=true;break;}
+      options.push(choices);
+    }
+    if(impossible)continue;
+    const solved=solveTotal(options,target);
+    if(!solved)continue;
+    const modified=dates.map((day,i)=>solved.choices[i].assignment)
+      .filter((shift):shift is WorkAssignment=>shift!==null);
+    const untouched=assignments.filter(a=>a.memberId!==memberId ||
+      !inRange(a.date,range));
+    const proposal=[...untouched,...modified].sort((a,b)=>
+      a.date.localeCompare(b.date)||a.memberId.localeCompare(b.memberId));
+    const certification=certifySchedule({...input.certification,
+      candidateAssignments:proposal});
+    if(certification.status!=="valid"){
+      firstIssues??=certification.issues;
+      continue;
+    }
+    const changes:WorkdayChange[]=dates.flatMap((day,i)=>{
+      const before=originalByDate.get(day)??null;
+      const after=solved.choices[i].assignment;
+      return same(before,after)?[]:[{date:day,before,after}];
+    });
+    const candidate={assignments:proposal,cost:solved.cost,changes};
+    if(!winner||candidate.cost<winner.cost)
+      winner=candidate;
+  }
+  if(!winner)return {
+    ok:false,
+    message:firstIssues?.length
+      ?"A compensação proposta não respeita todas as regras obrigatórias. Nenhum horário foi alterado."
+      :"Não é possível atingir o objetivo de horas neste período sem alterar outros colaboradores, períodos protegidos ou regras obrigatórias.",
+    ...(firstIssues?{issues:firstIssues}:{}),
+  };
+  return {
+    ok:true,assignments:winner.assignments,changes:winner.changes,
+    period:range,periodKind:scope.kind,
+    targetMinutes:target,beforeMinutes:totalBefore,afterMinutes:target,
+  };
+}
