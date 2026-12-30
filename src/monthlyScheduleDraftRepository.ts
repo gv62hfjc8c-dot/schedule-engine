@@ -6,6 +6,7 @@ import {
   assignmentsOverlap,validateWorkAssignment,type WorkAssignment,
 } from "./workAssignments";
 import type {ExternalScheduleContext} from "./certifySchedule";
+import {validateManualNonWorkExceptions,type ManualNonWorkException} from "./manualNonWorkExceptions";
 import {validateMealBreak,V3_MAX_CONTINUOUS_WORK_MINUTES,type MealBreak} from "./mealBreaks";
 import {
   validatePlannedRest,type PlannedRestWeekMember,
@@ -27,14 +28,16 @@ export type MonthlyDraftLoad=
   | {status:"loaded";assignments:WorkAssignment[];
     mealBreaks:MealBreak[];mealBreakPolicy?:"v1"|"v2"|"v3";hoursPolicy?:"rolling28";
     functionalCoveragePolicy?:"qualified50";
-    rotationRest?:PlannedRestWeekMember[];revision:string}
+    rotationRest?:PlannedRestWeekMember[];
+    manualNonWorkExceptions?:ManualNonWorkException[];revision:string}
   | {status:"empty";assignments:null;revision:null}
   | {status:"invalid"|"unavailable";assignments:null;revision:null};
 export type MonthlyDraftSave=
   | {ok:true;revision:string;assignments:WorkAssignment[];
     mealBreaks:MealBreak[];mealBreakPolicy?:"v1"|"v2"|"v3";hoursPolicy?:"rolling28";
     functionalCoveragePolicy?:"qualified50";
-    rotationRest?:PlannedRestWeekMember[]}
+    rotationRest?:PlannedRestWeekMember[];
+    manualNonWorkExceptions?:ManualNonWorkException[]}
   | {ok:false;code:"invalid"|"unavailable"|"conflict";message:string};
 export type ExternalContextLoad=
   | {ok:true;context:ExternalScheduleContext}
@@ -126,6 +129,7 @@ export function loadMonthlyDraft(
       version?:unknown;year?:unknown;month?:unknown;assignments?:unknown;
       mealBreakPolicy?:unknown;mealBreaks?:unknown;hoursPolicy?:unknown;
       functionalCoveragePolicy?:unknown;rotationRest?:unknown;
+      manualNonWorkExceptions?:unknown;
     };
     if(document.version!==VERSION||document.year!==year||document.month!==month)
       return {status:"invalid",assignments:null,revision:null};
@@ -146,6 +150,15 @@ export function loadMonthlyDraft(
         ?assignments.some(s=>s.role===undefined)
         :assignments.some(s=>s.role!==undefined)))
       return {status:"invalid",assignments:null,revision:null};
+    const manualNonWorkExceptions=document.manualNonWorkExceptions===undefined
+      ?undefined:validateManualNonWorkExceptions(
+        document.manualNonWorkExceptions,monthPeriod(year,month),assignments);
+    if(manualNonWorkExceptions===null ||
+      (manualNonWorkExceptions!==undefined &&
+        !modernPolicy(document.mealBreakPolicy)))
+      return {status:"invalid",assignments:null,revision:null};
+    const manualFields=manualNonWorkExceptions===undefined?{}:
+      {manualNonWorkExceptions};
     const rotationRest=document.rotationRest===undefined?undefined:
       validatePlannedRest(document.rotationRest,year,month,assignments);
     if(rotationRest===null || (rotationRest!==undefined &&
@@ -160,7 +173,7 @@ export function loadMonthlyDraft(
         return {status:"invalid",assignments:null,revision:null};
       return {status:"loaded",assignments,mealBreaks:[],
         mealBreakPolicy:document.mealBreakPolicy,...hoursPolicy,...functionalCoveragePolicy,
-        ...restFields,revision:raw};
+        ...restFields,...manualFields,revision:raw};
     }
     if(document.mealBreakPolicy!=="v1")
       return {status:"invalid",assignments:null,revision:null};
@@ -182,6 +195,7 @@ export function saveMonthlyDraft(
   hoursPolicy:"rolling28"|undefined=undefined,
   rotationRestInput:unknown=undefined,
   functionalCoveragePolicy:"qualified50"|undefined=undefined,
+  manualNonWorkExceptionsInput:unknown=undefined,
 ):MonthlyDraftSave {
   const key=monthlyDraftKey(year,month);
   const assignments=validatedAssignments(input,year,month);
@@ -202,6 +216,13 @@ export function saveMonthlyDraft(
   if(rotationRest===null)
     return {ok:false,code:"invalid",message:
       "A proposta contém descansos planeados inconsistentes com os turnos."};
+  const manualNonWorkExceptions=manualNonWorkExceptionsInput===undefined
+    ?undefined:validateManualNonWorkExceptions(
+      manualNonWorkExceptionsInput,monthPeriod(year,month),assignments);
+  if(manualNonWorkExceptions===null ||
+    (manualNonWorkExceptions!==undefined && !modernPolicy(mealBreakPolicy)))
+    return {ok:false,code:"invalid",message:
+      "Existem decisões manuais de descanso inválidas ou contraditórias com os turnos."};
   if(hoursPolicy!==undefined &&
     (hoursPolicy!=="rolling28" || !modernPolicy(mealBreakPolicy)))
     return {ok:false,code:"invalid",message:"A política de horas da proposta é inválida."};
@@ -228,6 +249,7 @@ export function saveMonthlyDraft(
     ...(hoursPolicy?{hoursPolicy}:{}),
     ...(functionalCoveragePolicy?{functionalCoveragePolicy}:{}),
     ...(rotationRest===undefined?{}:{rotationRest}),
+    ...(manualNonWorkExceptions===undefined?{}:{manualNonWorkExceptions}),
   });
   try{
     storage.setItem(key,revision);
@@ -236,6 +258,7 @@ export function saveMonthlyDraft(
       ...(hoursPolicy?{hoursPolicy}:{}),
       ...(functionalCoveragePolicy?{functionalCoveragePolicy}:{}),
       ...(rotationRest===undefined?{}:{rotationRest}),
+      ...(manualNonWorkExceptions===undefined?{}:{manualNonWorkExceptions}),
     };
   }catch{return {ok:false,code:"unavailable",message:"Não foi possível guardar a proposta neste dispositivo."};}
 }
@@ -287,12 +310,13 @@ export function saveMonthlyDraftToBrowser(
   year:number,month:number,assignments:unknown,expectedRevision:string|null,
   mealBreaks?:unknown,mealBreakPolicy?:"v1"|"v2"|"v3",
   hoursPolicy?:"rolling28",rotationRest?:unknown,
-  functionalCoveragePolicy?:"qualified50"
+  functionalCoveragePolicy?:"qualified50",
+  manualNonWorkExceptions?:unknown
 ):MonthlyDraftSave {
   try{return saveMonthlyDraft(
     window.localStorage,year,month,assignments,expectedRevision,
     mealBreaks,mealBreakPolicy,hoursPolicy,rotationRest,
-    functionalCoveragePolicy
+    functionalCoveragePolicy,manualNonWorkExceptions
   );}
   catch{return {ok:false,code:"unavailable",message:"Não foi possível guardar neste dispositivo."};}
 }
