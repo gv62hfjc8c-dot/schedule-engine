@@ -766,3 +766,27 @@
 }
 .daily-workday-row select:disabled { opacity: .55; cursor: not-allowed; }
 .daily-workday-row select:focus-visible { outline: 3px solid #84d9de; }
+
+.daily-rebalance-summary {
+  margin-top: 15px;
+  padding: 14px;
+  border: 1px solid #47726f;
+  border-radius: 9px;
+  background: #193538;
+  color: #e5f6f1;
+  font-size: 12px;
+}
+.daily-rebalance-summary summary {
+  cursor: pointer;
+  font-weight: 750;
+  line-height: 1.6;
+}
+.daily-rebalance-summary summary:focus-visible { outline: 3px solid #84d9de; }
+.daily-rebalance-summary p { color: #c1e1dc; margin: 12px 0 7px; }
+.daily-rebalance-summary ul {
+  margin: 0;
+  padding-left: 21px;
+  line-height: 1.8;
+  max-height: 240px;
+  overflow-y: auto;
+}
