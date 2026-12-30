@@ -1176,11 +1176,13 @@ function MonthWorkspace({
           <p className="surface-kicker">Detalhe do dia</p>
           <h2>{selectedDate?selectedDayLabel(selectedDate):"Seleciona uma data"}</h2>
           {selectedDate&&editFeedback?.source==="timeline"&&
-            <p className={"daily-detail-feedback"+
+            <div className={"daily-detail-feedback daily-detail-toast"+
               (editFeedback.kind==="success"?" is-success":"")}
               role={editFeedback.kind==="error"?"alert":"status"}>
-              {editFeedback.message}
-            </p>}
+              <span>{editFeedback.message}</span>
+              <button type="button" aria-label="Fechar mensagem de edição"
+                onClick={()=>setEditFeedback(null)}>×</button>
+            </div>}
           {selectedDate&&dailyTimeline&&
             <DayScheduleTimeline timeline={dailyTimeline}
               names={names} selectedMemberId={selectedMemberId}
