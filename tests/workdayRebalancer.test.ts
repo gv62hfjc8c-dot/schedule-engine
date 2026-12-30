@@ -115,7 +115,7 @@ test("PR102: retirar o domingo reequilibra e conserva decisão explicitamente bl
   });
   assert.equal(removed.ok,false,
     "sem adicionar um novo turno, a regra atual de folgas exatas impede a retirada");
-  if(!removed.ok)assert.match(removed.message,/número exato de folgas/);
+  if(!removed.ok)assert.match(removed.message,/exatamente 2 dias de descanso/);
   assert.equal(cycleMinutes(second.assignments),9600);
 });
 
