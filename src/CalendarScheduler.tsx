@@ -700,6 +700,8 @@ function MonthWorkspace({
           ?currentSources.planningStart.date:null,
         functionalCoveragePolicy:activeFunctionalPolicy??null,
         plannedRest:visibleRestRecords,
+        manualNonWorkExceptions:manualEdit?.manualNonWorkExceptions??
+          (preview?[]:savedNonWorkExceptions),
         externalContext:currentSources.context.ok
           ?currentSources.context.context:null,
         rollingHistory:currentSources.hoursHistory.ok
