@@ -146,7 +146,7 @@ function retainsExistingRoleCoverage(
   protectedSegments:readonly {start:number;end:number}[]
 ):boolean {
   if(protectedSegments.length===0)return true;
-  if(candidate?.role!==role)return false;
+  if(candidate===null || candidate.role!==role)return false;
   const work=effectiveWorkIntervals(candidate);
   return protectedSegments.every(segment=>work.some(part=>
     part.start<=segment.start&&segment.end<=part.end));
