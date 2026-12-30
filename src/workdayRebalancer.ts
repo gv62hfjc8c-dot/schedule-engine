@@ -120,24 +120,36 @@ function preferredRole(
  * target of 50% by qualification is SOFT, but an edit must not degrade the
  * role coverage previously achieved by the existing proposal.
  */
-function retainsExistingRoleCoverage(
-  original:WorkAssignment|null,candidate:WorkAssignment|null,
-  others:readonly WorkAssignment[]
-):boolean {
-  if(!original?.role)return true;
-  const occupiedByOthers=others.filter(a=>a.role===original.role)
+function uniqueRoleSegments(
+  original:WorkAssignment|null,others:readonly WorkAssignment[]
+):{start:number;end:number}[] {
+  if(!original?.role)return [];
+  const occupied=others.filter(a=>a.role===original.role)
     .flatMap(effectiveWorkIntervals);
-  const candidateRole=candidate?.role===original.role
-    ?effectiveWorkIntervals(candidate):[];
-  for(const window of effectiveWorkIntervals(original))
-    for(let minute=window.start;minute<window.end;minute++){
-      const colleague=occupiedByOthers.some(i=>
-        i.start<=minute&&minute<i.end);
-      if(colleague)continue;
-      if(!candidateRole.some(i=>i.start<=minute&&minute<i.end))
-        return false;
+  const segments:{start:number;end:number}[]=[];
+  for(const part of effectiveWorkIntervals(original)){
+    let begin:number|null=null;
+    for(let minute=part.start;minute<part.end;minute++){
+      const unique=!occupied.some(p=>p.start<=minute&&minute<p.end);
+      if(unique && begin===null)begin=minute;
+      if(!unique && begin!==null){
+        segments.push({start:begin,end:minute});
+        begin=null;
+      }
     }
-  return true;
+    if(begin!==null)segments.push({start:begin,end:part.end});
+  }
+  return segments;
+}
+function retainsExistingRoleCoverage(
+  role:string|undefined,candidate:WorkAssignment|null,
+  protectedSegments:readonly {start:number;end:number}[]
+):boolean {
+  if(protectedSegments.length===0)return true;
+  if(candidate?.role!==role)return false;
+  const work=effectiveWorkIntervals(candidate);
+  return protectedSegments.every(segment=>work.some(part=>
+    part.start<=segment.start&&segment.end<=part.end));
 }
 
 function optionsForDay(
@@ -146,8 +158,9 @@ function optionsForDay(
   willWork:boolean,policy:"v2"|"v3",functional:boolean,
   isShort:boolean
 ):Choice[] {
+  const roleSegments=uniqueRoleSegments(original,others);
   if(!willWork)return coversOpening(date,opening,others,null) &&
-    retainsExistingRoleCoverage(original,null,others)
+    retainsExistingRoleCoverage(original?.role,null,roleSegments)
     ?[{assignment:null,minutes:0,cost:original?20000:0}]:[];
   const weekday=opening.days[civilDayOfWeek(date)];
   if(weekday.intervals.length===0 ||
@@ -176,7 +189,7 @@ function optionsForDay(
     for(const candidate of raw){
       const decorated=roleAdd(candidate);
       if(!coversOpening(date,opening,others,decorated) ||
-        !retainsExistingRoleCoverage(original,decorated,others))continue;
+        !retainsExistingRoleCoverage(original?.role,decorated,roleSegments))continue;
       const actual=assignmentMinutes(decorated);
       if(actual!==minutes)continue;
       const untouched=original!==null && same(original,decorated);
