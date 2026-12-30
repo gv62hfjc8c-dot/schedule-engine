@@ -21,7 +21,7 @@ export function dragMinutesForPixels(
   return Math.round(distancePixels*axisMinutes/trackPixels/
     TIMELINE_SNAP_MINUTES)*TIMELINE_SNAP_MINUTES;
 }
-export type TimelineMoveKind="shift"|"meal";
+export type TimelineMoveKind="shift"|"meal"|"resize-start"|"resize-end";
 export interface TimelineMove {
   kind:TimelineMoveKind;
   memberId:string;
@@ -56,7 +56,8 @@ export function moveTimelineAssignment(
     move.bounds.start<0 || move.bounds.end>1440 ||
     move.bounds.end<=move.bounds.start ||
     !Number.isFinite(move.deltaMinutes) ||
-    (move.kind!=="shift" && move.kind!=="meal"))
+    (move.kind!=="shift" && move.kind!=="meal" &&
+      move.kind!=="resize-start" && move.kind!=="resize-end"))
     return {changed:false,assignments,reason:"invalid"};
 
   const index=assignments.findIndex(item=>
@@ -79,6 +80,19 @@ export function moveTimelineAssignment(
         start:minuteLabel(clockMinutes(current.mealBreak.start)+delta),
         end:minuteLabel(clockMinutes(current.mealBreak.end)+delta),
       }}:{}),
+    };
+  }else if(move.kind==="resize-start" || move.kind==="resize-end"){
+    const resizingStart=move.kind==="resize-start";
+    const earliestDelta=resizingStart?move.bounds.start-from:
+      from+TIMELINE_SNAP_MINUTES-to;
+    const latestDelta=resizingStart?to-TIMELINE_SNAP_MINUTES-from:
+      move.bounds.end-to;
+    delta=snappedDelta(move.deltaMinutes,earliestDelta,latestDelta);
+    if(delta===null)return {changed:false,assignments,reason:"invalid"};
+    if(delta===0)return {changed:false,assignments,reason:"no_movement"};
+    updated={...current,
+      start:resizingStart?minuteLabel(from+delta):current.start,
+      end:resizingStart?current.end:minuteLabel(to+delta),
     };
   }else {
     const meal=current.mealBreak;
