@@ -6,6 +6,7 @@ import {
   resolvePlanningPeriod,type DateRange,
 } from "./schedulePeriods";
 import {shortOpeningDays} from "./shortOpenings";
+import {validateManualNonWorkExceptions,type ManualNonWorkException} from "./manualNonWorkExceptions";
 import {
   mealDayOptions,V3_MAX_CONTINUOUS_WORK_MINUTES,
 } from "./mealBreaks";
@@ -45,6 +46,7 @@ export interface WorkdayRebalanceSuccess {
   targetMinutes:number;
   beforeMinutes:number;
   afterMinutes:number;
+  manualNonWorkExceptions:ManualNonWorkException[];
   periodKind:"28d"|"partial";
 }
 export type WorkdayRebalanceResult=WorkdayRebalanceSuccess | {
@@ -320,13 +322,22 @@ export function rebalanceWorkday(input:WorkdayRebalanceInput):WorkdayRebalanceRe
     // The policy is exact on complete civil weeks; avoid manufacturing a
     // different number of working days during an ordinary Sunday edit.
     selectedWeek.length===7;
-  if(!works && mustSwap)
-    return {ok:false,message:
-      "Esta proposta exige exatamente "+member.weeklyDaysOff+
-      " dias de descanso nesta semana. Retirar o turno sem criar outro dia de trabalho aumentaria as folgas e contrariaria a regra HARD atual. Não foi acrescentado nenhum turno. Para permitir compensação apenas nas jornadas existentes, é necessário rever a política de folgas exatas."};
+  // An explicit manual no-work day is recorded as a limited exception to
+  // the exact weekly count, not a global relaxation of the HARD rule.
   // Removing a shift must NEVER silently create a new workday elsewhere.
   // Adding a day may swap an existing workday to respect exact weekly rest.
   const swaps=works && mustSwap?alternatives.slice(0,LIMIT_PATTERNS):[null];
+  const existingExceptions=validateManualNonWorkExceptions(
+    input.certification.manualNonWorkExceptions,month,assignments);
+  if(existingExceptions===null)
+    return {ok:false,message:"As exceções manuais existentes são inválidas. Não foi alterado nenhum turno."};
+  const nextRaw=existingExceptions.filter(e=>!(e.memberId===memberId&&e.date===date));
+  if(!works)nextRaw.push({memberId,date});
+  const manualNonWorkExceptions=validateManualNonWorkExceptions(
+    nextRaw,month,assignments.filter(a=>!(a.memberId===memberId&&a.date===date)));
+  if(manualNonWorkExceptions===null)
+    return {ok:false,message:
+      "Este dia pertence a uma semana de fronteira ou não pode ser registado como exceção manual. O horário não foi alterado."};
   if(swaps.length===0)
     return {ok:false,message:works
       ?"Não existe outro dia de trabalho substituível nesta semana sem contrariar os descansos definidos."
@@ -372,7 +383,7 @@ export function rebalanceWorkday(input:WorkdayRebalanceInput):WorkdayRebalanceRe
     const proposal=[...untouched,...modified].sort((a,b)=>
       a.date.localeCompare(b.date)||a.memberId.localeCompare(b.memberId));
     const certification=certifySchedule({...input.certification,
-      candidateAssignments:proposal});
+      manualNonWorkExceptions,candidateAssignments:proposal});
     if(certification.status!=="valid"){
       firstIssues??=certification.issues;
       continue;
@@ -401,6 +412,7 @@ export function rebalanceWorkday(input:WorkdayRebalanceInput):WorkdayRebalanceRe
     ok:true,assignments:winner.assignments,changes:winner.changes,
     period:range,periodKind:scope.kind,
     targetMinutes:target,beforeMinutes:totalBefore,afterMinutes:target,
+    manualNonWorkExceptions,
   };
 }
 
@@ -515,5 +527,7 @@ export function rebalanceShiftLength(
   });
   return {ok:true,assignments:result,changes,
     period:scope.range,periodKind:scope.kind,
-    targetMinutes:target,beforeMinutes,afterMinutes:target};
+    targetMinutes:target,beforeMinutes,afterMinutes:target,
+    manualNonWorkExceptions:validateManualNonWorkExceptions(
+      input.certification.manualNonWorkExceptions,month,assignments)??[]};
 }
