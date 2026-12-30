@@ -157,7 +157,7 @@ function optionsForDay(
   date:string,member:TeamMember,opening:WeeklyOpeningHours,
   original:WorkAssignment|null,others:readonly WorkAssignment[],
   willWork:boolean,policy:"v2"|"v3",functional:boolean,
-  isShort:boolean
+  isShort:boolean,maxChangeMinutes=Infinity
 ):Choice[] {
   const roleSegments=uniqueRoleSegments(original,others);
   if(!willWork)return coversOpening(date,opening,others,null) &&
@@ -178,7 +178,9 @@ function optionsForDay(
   const bestByMinutes=new Map<number,Choice>();
   const minutesToTry=isShort?[totalOpen]:Array.from({
     length:Math.ceil(totalOpen/STEP),
-  },(_,index)=>(index+1)*STEP).filter(v=>v>=MIN_NORMAL_MINUTES && v<=totalOpen);
+  },(_,index)=>(index+1)*STEP).filter(v=>v>=MIN_NORMAL_MINUTES &&
+    v<=totalOpen && (!original ||
+      Math.abs(v-baselineMinutes)<=maxChangeMinutes));
   if(original && !minutesToTry.includes(baselineMinutes))
     minutesToTry.push(baselineMinutes);
   const maxContinuous=policy==="v3"?V3_MAX_CONTINUOUS_WORK_MINUTES:undefined;
@@ -459,6 +461,8 @@ export function rebalanceShiftLength(
     return sum+(a?assignmentMinutes(a):0);
   },0);
   const target=scope.kind==="28d"?CYCLE_REFERENCE_MINUTES:beforeMinutes;
+  const requiredCompensation=Math.abs(target-(beforeMinutes-
+    assignmentMinutes(original)+assignmentMinutes(resized)));
   const short=shortOpeningDays(parsedHours.value);
   const otherByDay=new Map<string,WorkAssignment[]>();
   for(const a of assignments.filter(a=>a.memberId!==original.memberId)){
@@ -476,7 +480,7 @@ export function rebalanceShiftLength(
     }
     const variants=optionsForDay(date,member,parsedHours.value,shift,
       colleagues,shift!==null,policy,functional,
-      short.has(civilDayOfWeek(date)));
+      short.has(civilDayOfWeek(date)),requiredCompensation);
     if(variants.length===0)
       return {ok:false,message:"Não existem turnos alternativos válidos nos dias já trabalhados."};
     choices.push(variants);
