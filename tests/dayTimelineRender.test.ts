@@ -102,7 +102,9 @@ test("turno e pausa têm controlos arrastáveis acessíveis sem botões aninhado
   }));
   assert.match(enabled,/Mover turno de Teste 1/);
   assert.match(enabled,/Mover pausa de Teste 1/);
-  assert.match(enabled,/Arrasta a barra verde/);
+  assert.match(enabled,/Arrasta o centro da barra verde/);
+  assert.match(enabled,/Redimensionar entrada de Teste 1/);
+  assert.match(enabled,/Redimensionar saída de Teste 1/);
   assert.match(enabled,/is-highlighted/);
   // The movable meal is a SIBLING of its shift, not a nested button.
   assert.doesNotMatch(enabled,/<button[^>]*>[^<]*<button/);
@@ -110,5 +112,7 @@ test("turno e pausa têm controlos arrastáveis acessíveis sem botões aninhado
     timeline,names,selectedMemberId:null,hasProposal:true,
   }));
   assert.match(readOnly,/disabled=""/);
-  assert.doesNotMatch(readOnly,/Arrasta a barra verde/);
+  assert.doesNotMatch(readOnly,/Arrasta o centro da barra verde/);
+  assert.doesNotMatch(readOnly,/Redimensionar entrada de Teste 1/);
+  assert.doesNotMatch(readOnly,/Redimensionar saída de Teste 1/);
 });
