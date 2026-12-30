@@ -338,11 +338,11 @@ function MonthWorkspace({
     }
     const sources=loadSources(year,month);
     const problem=sourceError(sources);
-    if(problem){setFeedback({kind:"error",message:problem});return;}
+    if(problem){setEditFeedback({source:"timeline",kind:"error",message:problem});return;}
     const signature=JSON.stringify(sources);
     const expected=manualEdit?.sourceSignature??(preview?sourceSignature:null);
     if(expected!==null && signature!==expected){
-      setFeedback({kind:"error",message:
+      setEditFeedback({source:"timeline",kind:"error",message:
         "Os dados usados no horário foram alterados. Reabre ou regenera a proposta antes de editar."});
       return;
     }
@@ -1191,9 +1191,11 @@ function MonthWorkspace({
           {selectedDate&&hasMonthProposal&&<section className="daily-workday-controls"
             aria-label="Editar dias de trabalho">
             <h3>Trabalha neste dia?</h3>
-            <p>Altera a presença de um colaborador. O motor procura compensar
-              as horas no período de referência sem mexer nos turnos dos colegas.
-              Só aplica a alteração quando toda a proposta continua válida.</p>
+            <p>Altera a presença de um colaborador. Ao retirar alguém, o motor
+              procura compensar as horas nos turnos que essa pessoa já tem,
+              sem criar outro dia de trabalho nem alterar colegas. Se a regra de
+              folgas exatas impedir a alteração, mostra o conflito aqui mesmo.
+              Só aplica a alteração quando a proposta continua válida.</p>
             <div className="daily-workday-grid">
               {activeMemberIds.map(id=>{
                 const works=data.some(a=>a.date===selectedDate&&a.memberId===id);
