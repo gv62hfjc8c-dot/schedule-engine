@@ -526,7 +526,8 @@ function MonthWorkspace({
     });
     setFeedback(null);
     setEditFeedback({source:"day",memberId,kind:"success",message:
-      (works?"Dia de trabalho adicionado. ":"Dia sem trabalho confirmado. ")+
+      (works?"Dia de trabalho adicionado. ":
+        "Dia sem trabalho confirmado como exceção manual de descanso adicional, sem criar um novo turno. ")+
       result.changes.length+" dias ajustados para "+memberLabel(memberId,names)+
       "; total "+formatHours(result.afterMinutes)+
       (result.periodKind==="28d"
@@ -1224,9 +1225,11 @@ function MonthWorkspace({
             <h3>Trabalha neste dia?</h3>
             <p>Altera a presença de um colaborador. Ao retirar alguém, o motor
               procura compensar as horas nos turnos que essa pessoa já tem,
-              sem criar outro dia de trabalho nem alterar colegas. Se a regra de
-              folgas exatas impedir a alteração, mostra o conflito aqui mesmo.
-              Só aplica a alteração quando a proposta continua válida.</p>
+              sem criar outro dia de trabalho nem alterar colegas.
+              Uma folga adicional decidida manualmente fica registada como
+              exceção explícita à contagem habitual, sem representar férias,
+              licença ou presença efetiva. Só aplica a alteração se a proposta
+              inteira continuar válida.</p>
             <div className="daily-workday-grid">
               {activeMemberIds.map(id=>{
                 const works=data.some(a=>a.date===selectedDate&&a.memberId===id);
