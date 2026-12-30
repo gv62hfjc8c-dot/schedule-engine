@@ -115,13 +115,39 @@ function preferredRole(
     a.localeCompare(b))[0];
 }
 
+/**
+ * Never remove an existing UNIQUE functional presence. The certification
+ * target of 50% by qualification is SOFT, but an edit must not degrade the
+ * role coverage previously achieved by the existing proposal.
+ */
+function retainsExistingRoleCoverage(
+  original:WorkAssignment|null,candidate:WorkAssignment|null,
+  others:readonly WorkAssignment[]
+):boolean {
+  if(!original?.role)return true;
+  const occupiedByOthers=others.filter(a=>a.role===original.role)
+    .flatMap(effectiveWorkIntervals);
+  const candidateRole=candidate?.role===original.role
+    ?effectiveWorkIntervals(candidate):[];
+  for(const window of effectiveWorkIntervals(original))
+    for(let minute=window.start;minute<window.end;minute++){
+      const colleague=occupiedByOthers.some(i=>
+        i.start<=minute&&minute<i.end);
+      if(colleague)continue;
+      if(!candidateRole.some(i=>i.start<=minute&&minute<i.end))
+        return false;
+    }
+  return true;
+}
+
 function optionsForDay(
   date:string,member:TeamMember,opening:WeeklyOpeningHours,
   original:WorkAssignment|null,others:readonly WorkAssignment[],
   willWork:boolean,policy:"v2"|"v3",functional:boolean,
   isShort:boolean
 ):Choice[] {
-  if(!willWork)return coversOpening(date,opening,others,null)
+  if(!willWork)return coversOpening(date,opening,others,null) &&
+    retainsExistingRoleCoverage(original,null,others)
     ?[{assignment:null,minutes:0,cost:original?20000:0}]:[];
   const weekday=opening.days[civilDayOfWeek(date)];
   if(weekday.intervals.length===0 ||
@@ -149,7 +175,8 @@ function optionsForDay(
     if(original && minutes===baselineMinutes)raw.unshift(original);
     for(const candidate of raw){
       const decorated=roleAdd(candidate);
-      if(!coversOpening(date,opening,others,decorated))continue;
+      if(!coversOpening(date,opening,others,decorated) ||
+        !retainsExistingRoleCoverage(original,decorated,others))continue;
       const actual=assignmentMinutes(decorated);
       if(actual!==minutes)continue;
       const untouched=original!==null && same(original,decorated);
