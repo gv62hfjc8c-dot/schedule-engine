@@ -17,6 +17,7 @@ import {shortOpeningDays} from "./shortOpenings";
 import {requiredRestDayCount} from "./weekendRotation";
 import {addCivilDays,civilDayOfWeek} from "./schedulePeriods";
 import {certifyFunctionalCoverage} from "./functionalCoverage";
+import {validateManualNonWorkExceptions} from "./manualNonWorkExceptions";
 
 export type CertificationStatus="valid"|"invalid"|"insufficient_context";
 export type CertificationIssueCode=
@@ -34,7 +35,7 @@ export type CertificationIssueCode=
   | "MEAL_BREAK_OVERLAP"|"MULTIPLE_SHIFTS_SAME_DAY"|"OPENING_UNCOVERED"
   | "SHORT_OPENING_INCOMPLETE" | "INVALID_HOURS_POLICY"
   | "FIXED_DAY_OFF_VIOLATED"|"WEEKEND_WEEKDAY_REST_MISSING"
-  | "INVALID_REST_POLICY"
+  | "INVALID_REST_POLICY"|"INVALID_MANUAL_NON_WORK_EXCEPTION"
   | "INVALID_FUNCTIONAL_POLICY"|"FUNCTIONAL_ASSIGNMENT_INVALID"
   | "FUNCTIONAL_COVERAGE_GAP"|"FUNCTIONAL_CAPACITY_SHORTFALL";
 
@@ -99,6 +100,9 @@ export interface CertificationInput {
   functionalCoveragePolicy?:"qualified50";
   mealBreaks?:unknown;
   externalContext?:ExternalScheduleContext;
+  /** Explicit editable-day exceptions to the exact count of weekly rest.
+   * Never infer these from empty dates; every day must be user-requested. */
+  manualNonWorkExceptions?:unknown;
 }
 export interface CertificationReport {
   status:CertificationStatus;
@@ -273,6 +277,16 @@ export function certifySchedule(input:CertificationInput):CertificationReport {
   }
   rawCandidate.forEach(value=>consume(value,"candidate"));
   rawExternal.forEach(value=>consume(value,"external"));
+  const manualNonWorkExceptions=validateManualNonWorkExceptions(
+    input.manualNonWorkExceptions,period,
+    assignments.filter(a=>inRange(a.date,period)));
+  if(manualNonWorkExceptions===null)
+    problems.push(issue("INVALID_MANUAL_NON_WORK_EXCEPTION",
+      "Uma decisão manual de não trabalhar é inválida, duplicada, está fora de uma semana completa ou contradiz um turno."));
+  else for(const entry of manualNonWorkExceptions)
+    if(!members.get(entry.memberId)?.active)
+      problems.push(issue("INVALID_MANUAL_NON_WORK_EXCEPTION",
+        "A decisão manual refere um colaborador desconhecido ou inativo.",entry));
   if(input.functionalCoveragePolicy===undefined &&
     assignments.some(entry=>inRange(entry.date,period)&&entry.role!==undefined))
     problems.push(issue("INVALID_FUNCTIONAL_POLICY",
@@ -622,8 +636,13 @@ export function certifySchedule(input:CertificationInput):CertificationReport {
               requiredDaysOff,actualDaysOff:knownDaysOff,
             }));
       }
+      const explicitAdditionalDays=(manualNonWorkExceptions??[]).filter(entry=>
+        entry.memberId===member.id && inRange(entry.date,week)).length;
+      // Explicit additional days are allowed only after a user decision,
+      // never through empty dates, and never reduce mandatory rest.
       if(requiredDaysOff!==undefined &&
-        knownDaysOff!==requiredDaysOff)
+        (knownDaysOff<requiredDaysOff ||
+          knownDaysOff>requiredDaysOff+explicitAdditionalDays))
         problems.push(issue("WEEKLY_DAYS_OFF_MISMATCH",
           "O número de dias sem trabalho não corresponde à política de descanso desta semana.",{
             memberId:member.id,weekStart:week.start,

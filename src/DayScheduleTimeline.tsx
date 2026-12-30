@@ -84,9 +84,11 @@ export function DayScheduleTimeline({
             O gráfico utiliza apenas as horas de funcionamento configuradas.
           </p>}
           {canEdit&&<p className="daily-timeline-edit-hint">
-            Arrasta a barra verde para mover o turno completo ou a zona amarela
-            para mudar apenas a refeição. Usa as setas esquerda/direita ao selecionar
-            uma barra para ajustes de 15 minutos.
+            Arrasta o centro da barra verde para mover o turno, as extremidades
+            para antecipar ou prolongar a jornada e a zona amarela para ajustar
+            a refeição. Ao redimensionar, o motor redistribui a diferença pelos
+            turnos já existentes dessa pessoa, sem criar um novo dia. Também podes
+            usar as setas esquerda/direita para ajustes de 15 minutos.
           </p>}
           <div className="daily-timeline-scroll" role="region"
             aria-label="Linha temporal dos horários da equipa"
@@ -140,6 +142,22 @@ export function DayScheduleTimeline({
                             minuteLabel(shift.end)+
                             (shift.meals.length?" · Pausa "+shift.meals.map(m=>
                               minuteLabel(m.start)+"–"+minuteLabel(m.end)).join(", "):"")}/>
+                        {canEdit&&<TimelineDraggableBar
+                          assignment={shift.assignment} kind="resize-start" bounds={bounds}
+                          className="daily-timeline-resize-handle"
+                          style={{left:(shift.start-bounds.start)/span*100+"%"}}
+                          editable={true}
+                          onPreviewMove={previewMove} onCommitMove={commitMove}
+                          label={"Redimensionar entrada de "+(names.get(row.memberId)??row.memberId)}
+                          title={"Ajustar início do turno · "+minuteLabel(shift.start)}/>}
+                        {canEdit&&<TimelineDraggableBar
+                          assignment={shift.assignment} kind="resize-end" bounds={bounds}
+                          className="daily-timeline-resize-handle"
+                          style={{left:(shift.end-bounds.start)/span*100+"%"}}
+                          editable={true}
+                          onPreviewMove={previewMove} onCommitMove={commitMove}
+                          label={"Redimensionar saída de "+(names.get(row.memberId)??row.memberId)}
+                          title={"Ajustar fim do turno · "+minuteLabel(shift.end)}/>}
                         {shift.meals.map((meal,j)=>
                           <TimelineDraggableBar key={"meal-"+j}
                             assignment={shift.assignment} kind="meal" bounds={bounds}

@@ -12,6 +12,7 @@ import {analyzeRestDayExchangeOpportunities} from "./rotationDayExchangeResearch
 import {evaluateRestDayExchangeCandidates} from "./restDayExchangeEvaluation";
 import type {MealBreak} from "./mealBreaks";
 import type {PlannedRestWeekMember} from "./plannedRest";
+import type {ManualNonWorkException} from "./manualNonWorkExceptions";
 import {enumerateCivilDays,resolvePlanningPeriod,civilDayOfWeek} from "./schedulePeriods";
 
 export const DIAGNOSTIC_SCHEMA_VERSION=1;
@@ -56,6 +57,7 @@ export interface ScheduleDiagnosticInput {
   hoursPolicy:"rolling28"|null;
   functionalCoveragePolicy:"qualified50"|null;
   plannedRest:readonly PlannedRestWeekMember[];
+  manualNonWorkExceptions?:readonly ManualNonWorkException[];
   externalContext:ExternalScheduleContext|null;
   rollingHistory:ExternalScheduleContext|null;
   sourceStatuses:DiagnosticSourceStatuses;
@@ -226,6 +228,7 @@ export function buildScheduleDiagnostic(input:ScheduleDiagnosticInput) {
       hoursPolicy:input.hoursPolicy,
       functionalCoveragePolicy:input.functionalCoveragePolicy,
       explicitlyPlannedRest:input.plannedRest,
+      manualNonWorkExceptions:input.manualNonWorkExceptions??[],
       savedAssignmentsForComparison:input.savedAssignments,
     },
     generation:input.generation?{
@@ -269,6 +272,7 @@ export function buildScheduleDiagnostic(input:ScheduleDiagnosticInput) {
       functions:"posto único e qualificação por turno são HARD; a presença simultânea de 50% por função é apenas objetivo SOFT de otimização, avaliado na análise funcional; não invalida horários",
       capacity:"valores de horas necessárias e défices referem-se EXCLUSIVAMENTE à META SOFT de 50% e NÃO representam falta obrigatória de pessoal nem invalidam a proposta; o alvo pode aumentar com mais pessoas habilitadas",
       rest:"somente descanso explicitamente planeado, nunca ausência de turno",
+      manualNonWorkExceptions:"PR102: cada exceção de dia sem trabalho foi escolhida manualmente, certificada e guardada. Autoriza descanso semanal adicional apenas na semana indicada; não constitui férias ou ausência médica.",
       context:"datas sem histórico confirmado permanecem desconhecidas",
       cycleLongDays:"limite inferior MATEMÁTICO de jornadas >9h conservando as datas já escaladas e a capacidade diária; não prova que os descansos possam ser redistribuídos nem garante melhoria possível sem alterar os dias de trabalho",
       cycleRestExchange:"PR96 fase 1: hipóteses estruturais são apenas condições NECESSÁRIAS; NÃO são horários gerados nem certificados.",

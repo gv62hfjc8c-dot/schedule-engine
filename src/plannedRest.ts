@@ -30,6 +30,31 @@ export function restRecordsFromRotation(
 }
 
 /**
+ * Reconcile explicit generated/saved rest records AFTER a certified manual
+ * reallocation. We only refresh member-weeks that ALREADY had explicit
+ * planning metadata; weeks without it remain unknown, not invented rest.
+ * Unlike a stale rotation snapshot, this can be safely saved with changed
+ * Sunday/weekend assignments.
+ */
+export function reconcilePlannedRest(
+  records:readonly PlannedRestWeekMember[],
+  assignments:readonly WorkAssignment[],
+):PlannedRestWeekMember[] {
+  const occupied=new Set(assignments.map(a=>a.memberId+"|"+a.date));
+  return records.map(record=>{
+    const dates=Array.from({length:7},(_,i)=>
+      addCivilDays(record.weekStart,i));
+    const daysWithoutWork=dates.filter(date=>
+      !occupied.has(record.memberId+"|"+date));
+    return {
+      memberId:record.memberId,weekStart:record.weekStart,daysWithoutWork,
+      fullWeekendOff:daysWithoutWork.includes(dates[5]) &&
+        daysWithoutWork.includes(dates[6]),
+    };
+  });
+}
+
+/**
  * Preserve only structurally sound explicit rest records. Every planned
  * rest day must be inside the month and free of assigned work; otherwise a
  * manually edited schedule cannot silently keep obsolete 'rest' metadata.

@@ -145,3 +145,28 @@ test("a distância física do ponteiro respeita a escala dinâmica do dia",()=>{
   assert.equal(dragMinutesForPixels(30,300,0),0);
   assert.equal(dragMinutesForPixels(NaN,300,600),0);
 });
+
+test("redimensionar extremidades altera apenas a duração do turno, não a pausa",()=>{
+  const base=sample();
+  const start=moveTimelineAssignment(base,{
+    ...request("shift",-15),kind:"resize-start",
+  });
+  assert.equal(start.changed,true);
+  if(!start.changed)return;
+  assert.equal(start.assignments[0].start,"08:45");
+  assert.equal(start.assignments[0].end,"18:00");
+  assert.deepEqual(start.assignments[0].mealBreak,
+    {start:"12:00",end:"13:00"});
+  assert.equal(start.assignments[1],base[1]);
+
+  const end=moveTimelineAssignment(base,{
+    ...request("shift",15),kind:"resize-end",
+  });
+  assert.equal(end.changed,true);
+  if(!end.changed)return;
+  assert.equal(end.assignments[0].start,"09:00");
+  assert.equal(end.assignments[0].end,"18:15");
+  assert.deepEqual(end.assignments[0].mealBreak,
+    {start:"12:00",end:"13:00"});
+  assert.deepEqual(base,sample(),"o gesto não deve mutar a origem");
+});

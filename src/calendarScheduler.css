@@ -710,3 +710,160 @@
     grid-template-columns: minmax(0,1fr);
   }
 }
+
+/* PR102 — direct workday decisions are visible for ALL active employees. */
+.daily-workday-controls {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+.daily-workday-controls h3 {
+  margin: 0 0 7px;
+  font-size: 15px;
+  color: #e4f4f8;
+}
+.daily-workday-controls > p {
+  margin: 0 0 14px;
+  font-size: 12px;
+  color: #b6c8d8;
+  line-height: 1.65;
+}
+.daily-workday-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,285px),1fr));
+  gap: 9px;
+}
+.daily-workday-row {
+  border: 1px solid #405a6b;
+  background: #192f43;
+  border-radius: 9px;
+  padding: 10px 12px;
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: center;
+}
+.daily-workday-row > span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 3px;
+  font-size: 12px;
+}
+.daily-workday-row strong { overflow-wrap: anywhere; }
+.daily-workday-row small { color: #95d7d0; font-size: 11px; }
+.daily-workday-row select {
+  max-width: 143px;
+  min-width: 125px;
+  min-height: 35px;
+  padding: 5px 8px;
+  border: 1px solid #658091;
+  border-radius: 6px;
+  background: #122538;
+  color: #f0f8fc;
+  font-size: 12px;
+  cursor: pointer;
+}
+.daily-workday-row select:disabled { opacity: .55; cursor: not-allowed; }
+.daily-workday-row select:focus-visible { outline: 3px solid #84d9de; }
+
+.daily-rebalance-summary {
+  margin-top: 15px;
+  padding: 14px;
+  border: 1px solid #47726f;
+  border-radius: 9px;
+  background: #193538;
+  color: #e5f6f1;
+  font-size: 12px;
+}
+.daily-rebalance-summary summary {
+  cursor: pointer;
+  font-weight: 750;
+  line-height: 1.6;
+}
+.daily-rebalance-summary summary:focus-visible { outline: 3px solid #84d9de; }
+.daily-rebalance-summary p { color: #c1e1dc; margin: 12px 0 7px; }
+.daily-rebalance-summary ul {
+  margin: 0;
+  padding-left: 21px;
+  line-height: 1.8;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+/* PR102 — shift edge resizing, distinct from moving the whole shift. */
+.daily-timeline-resize-handle {
+  position: absolute;
+  z-index: 8;
+  top: 5px;
+  bottom: 5px;
+  transform: translateX(-50%);
+  width: 13px;
+  border: 1px solid #d5faff;
+  border-radius: 4px;
+  background: #d3f0f3;
+  box-shadow: 0 0 0 2px #143f4b;
+  padding: 0;
+  touch-action: none;
+  cursor: ew-resize;
+}
+.daily-timeline-resize-handle:hover {
+  background: #ffffff;
+  box-shadow: 0 0 0 3px #4c9fa5;
+}
+.daily-timeline-resize-handle:focus-visible {
+  outline: 3px solid #fff4bb;
+  outline-offset: 3px;
+}
+.daily-detail-feedback {
+  padding: 11px 13px;
+  margin: 12px 0;
+  border-radius: 9px;
+  border: 1px solid #8e5764;
+  color: #ffe4e5;
+  background: #4a2d37;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.daily-detail-feedback.is-success {
+  border-color: #3a817d;
+  color: #d0f8e9;
+  background: #244746;
+}
+.daily-workday-row.has-feedback {
+  flex-wrap: wrap;
+  border-color: #b57b7b;
+}
+.daily-workday-row .daily-member-feedback {
+  width: 100%;
+  color: #ffe1d8;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.daily-detail-toast {
+  position: fixed;
+  z-index: 1000;
+  right: max(14px, env(safe-area-inset-right));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  width: min(460px, calc(100vw - 28px));
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  box-shadow: 0 12px 30px rgba(0,0,0,.4);
+}
+.daily-detail-toast span { flex: 1; }
+.daily-detail-toast button {
+  appearance: none;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  padding: 0 5px;
+  cursor: pointer;
+  font-size: 24px;
+  line-height: 1;
+}
+.daily-detail-toast button:focus-visible { outline: 3px solid #fff4bb; }
+.daily-member-feedback.is-success { color: #b7eee0; }

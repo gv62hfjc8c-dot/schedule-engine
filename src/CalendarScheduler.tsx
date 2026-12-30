@@ -18,12 +18,14 @@ import {assignmentMinutes,type WorkAssignment} from "./workAssignments";
 import {calendarScheduleView} from "./calendarScheduleView";
 import type {MealBreak} from "./mealBreaks";
 import {calculateRolling28Day} from "./rolling28Day";
-import {enumerateCivilDays,resolvePlanningPeriod} from "./schedulePeriods";
+import {addCivilDays,enumerateCivilDays,resolvePlanningPeriod} from "./schedulePeriods";
 import {buildDailyTimeline} from "./dailyTimeline";
 import {DayScheduleTimeline} from "./DayScheduleTimeline";
 import type {WeeklyOpeningHours} from "./operatingHours";
 import {moveTimelineAssignment,type TimelineMove} from "./timelineEditing";
-import {restRecordsFromRotation,validatePlannedRest,type PlannedRestWeekMember} from "./plannedRest";
+import {rebalanceWorkday,rebalanceShiftLength,type WorkdayChange} from "./workdayRebalancer";
+import type {ManualNonWorkException} from "./manualNonWorkExceptions";
+import {restRecordsFromRotation,reconcilePlannedRest,validatePlannedRest,type PlannedRestWeekMember} from "./plannedRest";
 import {evaluateDailyStaffing} from "./dailyStaffingBalance";
 import {
   buildScheduleDiagnostic,diagnosticFileName,type DiagnosticMode,
@@ -43,6 +45,11 @@ interface SourceSnapshot {
 interface ManualEdit {
   assignments:WorkAssignment[];
   history:WorkAssignment[][];
+  /** Explicit decisions survive subsequent rebalances in the same edit session. */
+  lockedWorkdays:Record<string,boolean>;
+  lockHistory:Record<string,boolean>[];
+  manualNonWorkExceptions:ManualNonWorkException[];
+  exceptionHistory:ManualNonWorkException[][];
   sources:SourceSnapshot;
   sourceSignature:string;
   hoursPolicy:"rolling28"|undefined;
@@ -74,7 +81,8 @@ function certificationForSaved(
   assignments:WorkAssignment[],
   mealBreaks:MealBreak[]=[],mealBreakPolicy:"v1"|"v2"|"v3"|undefined=undefined,
   hoursPolicy:"rolling28"|undefined=undefined,
-  functionalCoveragePolicy:"qualified50"|undefined=undefined
+  functionalCoveragePolicy:"qualified50"|undefined=undefined,
+  manualNonWorkExceptions:readonly ManualNonWorkException[]=[],
 ):CertificationReport|null {
   if(sources.team.status!=="loaded"||
     sources.opening.status!=="loaded"||!sources.context.ok)return null;
@@ -83,6 +91,7 @@ function certificationForSaved(
     team:sources.team.value,openingHours:sources.opening.value,
     externalContext:sources.context.context,candidateAssignments:assignments,
     mealBreaks,mealBreakPolicy,hoursPolicy,functionalCoveragePolicy,
+    manualNonWorkExceptions,
     ...(sources.planningStart.status==="loaded"
       ?{planningStartDate:sources.planningStart.date}:{}),
   });
@@ -138,6 +147,9 @@ function MonthWorkspace({
     ()=>initial.status==="loaded"&&initial.rotationRest!==undefined
       ?initial.rotationRest:null
   );
+  const [savedNonWorkExceptions,setSavedNonWorkExceptions]=useState<ManualNonWorkException[]>(
+    ()=>initial.status==="loaded"?initial.manualNonWorkExceptions??[]:[]
+  );
   const [hoursHistory,setHoursHistory]=useState(
     ()=>readPriorRollingHistoryFromBrowser(year,month)
   );
@@ -146,6 +158,10 @@ function MonthWorkspace({
   );
   const [preview,setPreview]=useState<GenerationResult|null>(null);
   const [manualEdit,setManualEdit]=useState<ManualEdit|null>(null);
+  const [lastRebalance,setLastRebalance]=useState<{
+    memberId:string;periodLabel:string;changes:WorkdayChange[];
+    totalMinutes:number;
+  }|null>(null);
   // A moving pointer can temporarily alter coverage without certifying the
   // entire month for every pixel. Only the released position is committed.
   const [dragCandidate,setDragCandidate]=useState<WorkAssignment[]|null>(null);
@@ -165,6 +181,9 @@ function MonthWorkspace({
   const [sourceSignature,setSourceSignature]=useState<string|null>(null);
   const [selectedDate,setSelectedDate]=useState<string|null>(null);
   const [feedback,setFeedback]=useState<Feedback|null>(null);
+  const [editFeedback,setEditFeedback]=useState<{
+    source:"day"|"timeline";memberId?:string;kind:"error"|"success";message:string;
+  }|null>(null);
   const [dailyOpening,setDailyOpening]=useState<WeeklyOpeningHours|null>(()=>{
     const opening=loadOpeningHoursDraftFromBrowser();
     return opening.status==="loaded"?opening.value:null;
@@ -195,7 +214,7 @@ function MonthWorkspace({
     return certificationForSaved(loadSources(year,month),year,month,
       initial.assignments,initial.mealBreaks,
       initial.mealBreakPolicy,initial.hoursPolicy,
-      initial.functionalCoveragePolicy);
+      initial.functionalCoveragePolicy,initial.manualNonWorkExceptions??[]);
   });
   const data=dragCandidate??manualEdit?.assignments??
     preview?.candidateAssignments??saved??[];
@@ -207,7 +226,7 @@ function MonthWorkspace({
   const manualReport=useMemo(()=>manualEdit
     ?certificationForSaved(manualEdit.sources,year,month,
       manualEdit.assignments,[],preview?"v3":savedPolicy??"v2",manualEdit.hoursPolicy,
-      manualEdit.functionalCoveragePolicy)
+      manualEdit.functionalCoveragePolicy,manualEdit.manualNonWorkExceptions)
     :null,[manualEdit,year,month,preview,savedPolicy]);
   const report=manualEdit?manualReport:
     preview?.certification??(legacyDraft?null:savedReport);
@@ -253,9 +272,12 @@ function MonthWorkspace({
     }):null;
   const formatHours=(minutes:number)=>
     (minutes/60).toLocaleString("pt-PT",{maximumFractionDigits:2})+" h";
-  const visibleRestRecords=preview?.rotation?.status==="planned"
+  const originalRestRecords=preview?.rotation?.status==="planned"
     ?restRecordsFromRotation(preview.rotation)
     :preview===null?savedRotationRest??[]:[];
+  const visibleRestRecords=manualEdit
+    ?reconcilePlannedRest(originalRestRecords,data)
+    :originalRestRecords;
   const previewRestDays=new Set<string>(
     selectedMemberId!==null && hasMonthProposal
       ?visibleRestRecords.filter(member=>member.memberId===selectedMemberId)
@@ -264,7 +286,7 @@ function MonthWorkspace({
   );
   const savedWeekendOverview=new Map<string,string[]>();
   if(preview===null)
-    for(const record of savedRotationRest??[]){
+    for(const record of visibleRestRecords){
       if(!record.fullWeekendOff)continue;
       const colleagues=savedWeekendOverview.get(record.weekStart)??[];
       colleagues.push(record.memberId);
@@ -313,17 +335,79 @@ function MonthWorkspace({
 
   function commitTimelineMove(move:TimelineMove){
     setDragCandidate(null);
+    const existingExceptions=manualEdit?.manualNonWorkExceptions??
+      (preview?[]:savedNonWorkExceptions);
     if(!timelineEditable)return;
     const base=manualEdit?.assignments??preview?.candidateAssignments??saved??[];
-    if(!moveTimelineAssignment(base,move).changed)return;
+    const moved=moveTimelineAssignment(base,move);
+    if(!moved.changed){
+      if(move.kind==="resize-start"||move.kind==="resize-end")
+        setEditFeedback({source:"timeline",kind:"error",message:
+          "Este ajuste não é possível dentro dos limites do turno. Verifica a posição da pausa e do funcionamento."});
+      return;
+    }
     const sources=loadSources(year,month);
     const problem=sourceError(sources);
-    if(problem){setFeedback({kind:"error",message:problem});return;}
+    if(problem){setEditFeedback({source:"timeline",kind:"error",message:problem});return;}
     const signature=JSON.stringify(sources);
     const expected=manualEdit?.sourceSignature??(preview?sourceSignature:null);
     if(expected!==null && signature!==expected){
-      setFeedback({kind:"error",message:
+      setEditFeedback({source:"timeline",kind:"error",message:
         "Os dados usados no horário foram alterados. Reabre ou regenera a proposta antes de editar."});
+      return;
+    }
+    if(move.kind==="resize-start"||move.kind==="resize-end"){
+      if(sources.team.status!=="loaded"||sources.opening.status!=="loaded"||
+        !sources.context.ok)return;
+      const original=base.find(a=>a.memberId===move.memberId&&
+        a.date===move.date&&a.start===move.start&&a.end===move.end);
+      const resized=moved.assignments.find(a=>a.memberId===move.memberId&&
+        a.date===move.date);
+      if(!original||!resized)return;
+      const result=rebalanceShiftLength({
+        original,resized,assignments:base,certification:{
+          period:{mode:"monthly",year,month},
+          team:sources.team.value,openingHours:sources.opening.value,
+          externalContext:sources.context.context,
+          ...(sources.planningStart.status==="loaded"
+            ?{planningStartDate:sources.planningStart.date}:{}),
+          mealBreakPolicy:preview?"v3":savedPolicy??"v2",
+          hoursPolicy:manualEdit?manualEdit.hoursPolicy:
+            preview?"rolling28":savedHoursPolicy,
+          functionalCoveragePolicy:manualEdit?manualEdit.functionalCoveragePolicy:
+            preview?preview.functionalCoveragePolicy:savedFunctionalPolicy,
+          manualNonWorkExceptions:existingExceptions,
+        },
+      });
+      if(!result.ok){
+        setEditFeedback({source:"timeline",kind:"error",
+          message:result.message+(result.issues?.length?" "+
+            result.issues[0].message:"")});
+        return;
+      }
+      const oldLocks=manualEdit?.lockedWorkdays??{};
+      setManualEdit({
+        assignments:result.assignments,
+        history:[...(manualEdit?.history??[]),[...base]],
+        lockedWorkdays:{...oldLocks},
+        lockHistory:[...(manualEdit?.lockHistory??[]),{...oldLocks}],
+        manualNonWorkExceptions:result.manualNonWorkExceptions,
+        exceptionHistory:[...(manualEdit?.exceptionHistory??[]),existingExceptions],
+        sources:manualEdit?.sources??sources,
+        sourceSignature:manualEdit?.sourceSignature??signature,
+        hoursPolicy:manualEdit?manualEdit.hoursPolicy:
+          preview?"rolling28":savedHoursPolicy,
+        functionalCoveragePolicy:manualEdit?manualEdit.functionalCoveragePolicy:
+          preview?preview.functionalCoveragePolicy:savedFunctionalPolicy,
+      });
+      setLastRebalance({memberId:move.memberId,
+        periodLabel:result.period.start+" a "+addCivilDays(result.period.endExclusive,-1),
+        changes:result.changes,totalMinutes:result.afterMinutes});
+      setEditFeedback({source:"timeline",kind:"success",message:
+        "Jornada redimensionada; "+result.changes.length+
+        " turnos ajustados e "+formatHours(result.afterMinutes)+
+        " no período. Revê as alterações antes de guardar."});
+      setFeedback(null);
       return;
     }
     setManualEdit(previous=>{
@@ -333,6 +417,13 @@ function MonthWorkspace({
       return {
         assignments:changed.assignments,
         history:[...(previous?.history??[]),[...before]],
+        lockedWorkdays:previous?.lockedWorkdays??{},
+        lockHistory:[...(previous?.lockHistory??[]),
+          {...(previous?.lockedWorkdays??{})}],
+        manualNonWorkExceptions:previous?.manualNonWorkExceptions??
+          (preview?[]:savedNonWorkExceptions),
+        exceptionHistory:[...(previous?.exceptionHistory??[]),
+          previous?.manualNonWorkExceptions??(preview?[]:savedNonWorkExceptions)],
         sources:previous?.sources??sources,
         sourceSignature:previous?.sourceSignature??signature,
         hoursPolicy:previous?previous.hoursPolicy:
@@ -341,24 +432,107 @@ function MonthWorkspace({
           preview?preview.functionalCoveragePolicy:savedFunctionalPolicy,
       };
     });
+    setLastRebalance(null);
+    setEditFeedback(null);
     setFeedback(null);
   }
 
   function undoTimelineEdit(){
     setDragCandidate(null);
+    setEditFeedback(null);
+    setLastRebalance(null);
     setManualEdit(previous=>{
       if(!previous || previous.history.length===0)return previous;
       const before=previous.history[previous.history.length-1];
       const history=previous.history.slice(0,-1);
-      return history.length===0?null:{...previous,assignments:before,history};
+      const lockHistory=previous.lockHistory.slice(0,-1);
+      const exceptionHistory=previous.exceptionHistory.slice(0,-1);
+      return history.length===0?null:{...previous,assignments:before,history,
+        lockedWorkdays:previous.lockHistory.at(-1)??{},lockHistory,
+        manualNonWorkExceptions:previous.exceptionHistory.at(-1)??[],
+        exceptionHistory};
     });
     setFeedback(null);
   }
 
   function discardTimelineEdits(){
     setDragCandidate(null);
+    setEditFeedback(null);
+    setLastRebalance(null);
     setManualEdit(null);
     setFeedback(null);
+  }
+
+  function setMemberWorkday(memberId:string,works:boolean){
+    if(!selectedDate||!timelineEditable||dragCandidate!==null)return;
+    const existingExceptions=manualEdit?.manualNonWorkExceptions??
+      (preview?[]:savedNonWorkExceptions);
+    setEditFeedback(null);
+    const sources=loadSources(year,month);
+    const problem=sourceError(sources);
+    if(problem){setEditFeedback({source:"day",memberId,kind:"error",message:problem});return;}
+    if(sources.team.status!=="loaded"||sources.opening.status!=="loaded"||
+      !sources.context.ok)return;
+    const signature=JSON.stringify(sources);
+    const expected=manualEdit?.sourceSignature??(preview?sourceSignature:null);
+    if(expected!==null&&signature!==expected){
+      setEditFeedback({source:"day",memberId,kind:"error",message:
+        "A configuração mudou desde a geração desta proposta. Reabre ou regenera antes de editar."});
+      return;
+    }
+    const before=manualEdit?.assignments??preview?.candidateAssignments??saved??[];
+    const policy=preview?"v3":savedPolicy??"v2";
+    const result=rebalanceWorkday({
+      date:selectedDate,memberId,works,assignments:before,
+      lockedWorkdays:manualEdit?.lockedWorkdays,
+      certification:{
+        period:{mode:"monthly",year,month},
+        team:sources.team.value,openingHours:sources.opening.value,
+        externalContext:sources.context.context,
+        ...(sources.planningStart.status==="loaded"
+          ?{planningStartDate:sources.planningStart.date}:{}),
+        mealBreakPolicy:policy,hoursPolicy:preview?"rolling28":savedHoursPolicy,
+        functionalCoveragePolicy:preview?preview.functionalCoveragePolicy:
+          savedFunctionalPolicy,
+        manualNonWorkExceptions:existingExceptions,
+      },
+    });
+    if(!result.ok){
+      setLastRebalance(null);
+      setEditFeedback({source:"day",memberId,kind:"error",message:result.message+
+        (result.issues?.length?" "+result.issues[0].message:"")});
+      return;
+    }
+    const key=memberId+"|"+selectedDate;
+    const oldLocks=manualEdit?.lockedWorkdays??{};
+    setManualEdit({
+      assignments:result.assignments,
+      history:[...(manualEdit?.history??[]),[...before]],
+      lockedWorkdays:{...oldLocks,[key]:works},
+      lockHistory:[...(manualEdit?.lockHistory??[]),{...oldLocks}],
+      manualNonWorkExceptions:result.manualNonWorkExceptions,
+      exceptionHistory:[...(manualEdit?.exceptionHistory??[]),existingExceptions],
+      sources:manualEdit?.sources??sources,
+      sourceSignature:manualEdit?.sourceSignature??signature,
+      hoursPolicy:manualEdit?manualEdit.hoursPolicy:
+        preview?"rolling28":savedHoursPolicy,
+      functionalCoveragePolicy:manualEdit?manualEdit.functionalCoveragePolicy:
+        preview?preview.functionalCoveragePolicy:savedFunctionalPolicy,
+    });
+    setLastRebalance({
+      memberId,periodLabel:result.period.start+" a "+
+        addCivilDays(result.period.endExclusive,-1),
+      changes:result.changes,totalMinutes:result.afterMinutes,
+    });
+    setFeedback(null);
+    setEditFeedback({source:"day",memberId,kind:"success",message:
+      (works?"Dia de trabalho adicionado. ":
+        "Dia sem trabalho confirmado como exceção manual de descanso adicional, sem criar um novo turno. ")+
+      result.changes.length+" dias ajustados para "+memberLabel(memberId,names)+
+      "; total "+formatHours(result.afterMinutes)+
+      (result.periodKind==="28d"
+        ?" no ciclo de 28 dias.":" no período parcial do mês.")+
+      " Revê os turnos alterados antes de guardar."});
   }
 
   function generate(){
@@ -388,6 +562,8 @@ function MonthWorkspace({
     });
     setPreview(result);
     setManualEdit(null);
+    setLastRebalance(null);
+    setEditFeedback(null);
     setDragCandidate(null);
     setHoursHistory(sources.hoursHistory);
     setSourceSignature(JSON.stringify(sources));
@@ -505,7 +681,8 @@ function MonthWorkspace({
         ?certificationForSaved(currentSources,year,month,
           monthAssignments,legacyMealBreaks,
           mealBreakPolicy??undefined,hoursPolicy??undefined,
-          activeFunctionalPolicy)
+          activeFunctionalPolicy,
+          manualEdit?.manualNonWorkExceptions??(preview?[]:savedNonWorkExceptions))
         :null;
       const snapshot=buildScheduleDiagnostic({
         exportedAt:new Date().toISOString(),
@@ -523,6 +700,8 @@ function MonthWorkspace({
           ?currentSources.planningStart.date:null,
         functionalCoveragePolicy:activeFunctionalPolicy??null,
         plannedRest:visibleRestRecords,
+        manualNonWorkExceptions:manualEdit?.manualNonWorkExceptions??
+          (preview?[]:savedNonWorkExceptions),
         externalContext:currentSources.context.ok
           ?currentSources.context.context:null,
         rollingHistory:currentSources.hoursHistory.ok
@@ -600,7 +779,8 @@ function MonthWorkspace({
     }
     // Always certify the FULL edited month again, not only the selected day.
     const currentReport=certificationForSaved(currentSources,year,month,
-      candidates,[],preview?"v3":savedPolicy??"v2",hoursPolicy,activeFunctionalPolicy);
+      candidates,[],preview?"v3":savedPolicy??"v2",hoursPolicy,activeFunctionalPolicy,
+      manualEdit?.manualNonWorkExceptions??(preview?[]:savedNonWorkExceptions));
     if(!currentReport || currentReport.status==="invalid"){
       setFeedback({kind:"error",message:
         "A edição contém conflitos obrigatórios. Corrige-os antes de guardar a proposta."});
@@ -608,12 +788,18 @@ function MonthWorkspace({
     }
     if(saved!==null &&
       !window.confirm("Substituir a proposta guardada deste mês? Os horários dos outros meses não serão alterados."))return;
-    const rest=preview?.rotation?.status==="planned"
-      ?restRecordsFromRotation(preview.rotation)
-      :preview===null?savedRotationRest??undefined:undefined;
+    const rest=manualEdit
+      ?reconcilePlannedRest(
+        preview?.rotation?.status==="planned"
+          ?restRecordsFromRotation(preview.rotation)
+          :savedRotationRest??[],candidates)
+      :preview?.rotation?.status==="planned"
+        ?restRecordsFromRotation(preview.rotation)
+        :preview===null?savedRotationRest??undefined:undefined;
     const result=saveMonthlyDraftToBrowser(
       year,month,candidates,revision,
-      undefined,preview?"v3":savedPolicy??"v2",hoursPolicy,rest,activeFunctionalPolicy
+      undefined,preview?"v3":savedPolicy??"v2",hoursPolicy,rest,activeFunctionalPolicy,
+      manualEdit?.manualNonWorkExceptions??(preview?[]:savedNonWorkExceptions)
     );
     if(!result.ok){
       setFeedback({kind:"error",message:result.message});
@@ -625,10 +811,13 @@ function MonthWorkspace({
     setSavedHoursPolicy(result.hoursPolicy);
     setSavedFunctionalPolicy(result.functionalCoveragePolicy);
     setSavedRotationRest(result.rotationRest??null);
+    setSavedNonWorkExceptions(result.manualNonWorkExceptions??[]);
     setRevision(result.revision);
     setSavedReport(currentReport);
     setPreview(null);
     setManualEdit(null);
+    setLastRebalance(null);
+    setEditFeedback(null);
     setDragCandidate(null);
     setSourceSignature(null);
     setFeedback({kind:"success",message:"Proposta de "+monthLabel(year,month-1)+
@@ -968,7 +1157,7 @@ function MonthWorkspace({
                   (cell.date===todayString?" is-today":"")+
                   (cell.date===selectedDate?" is-selected":"")+
                   ((byDay.get(cell.date!)?.length??0)>0?" has-assignments":"")}
-                onClick={()=>setSelectedDate(cell.date)}
+                onClick={()=>{setSelectedDate(cell.date);setEditFeedback(null);setLastRebalance(null);}}
                 aria-label={selectedDayLabel(cell.date!)+", "+
                   (byDay.get(cell.date!)?.length??0)+" intervalos de trabalho"}
                 aria-pressed={selectedDate===cell.date}>
@@ -1018,6 +1207,14 @@ function MonthWorkspace({
         <section className="surface detail-panel" aria-label="Detalhe do dia" aria-live="polite">
           <p className="surface-kicker">Detalhe do dia</p>
           <h2>{selectedDate?selectedDayLabel(selectedDate):"Seleciona uma data"}</h2>
+          {selectedDate&&editFeedback?.source==="timeline"&&
+            <div className={"daily-detail-feedback daily-detail-toast"+
+              (editFeedback.kind==="success"?" is-success":"")}
+              role={editFeedback.kind==="error"?"alert":"status"}>
+              <span>{editFeedback.message}</span>
+              <button type="button" aria-label="Fechar mensagem de edição"
+                onClick={()=>setEditFeedback(null)}>×</button>
+            </div>}
           {selectedDate&&dailyTimeline&&
             <DayScheduleTimeline timeline={dailyTimeline}
               names={names} selectedMemberId={selectedMemberId}
@@ -1025,6 +1222,60 @@ function MonthWorkspace({
               editable={timelineEditable}
               onPreviewMove={previewTimelineMove}
               onCommitMove={commitTimelineMove}/>}
+          {selectedDate&&hasMonthProposal&&<section className="daily-workday-controls"
+            aria-label="Editar dias de trabalho">
+            <h3>Trabalha neste dia?</h3>
+            <p>Altera a presença de um colaborador. Ao retirar alguém, o motor
+              procura compensar as horas nos turnos que essa pessoa já tem,
+              sem criar outro dia de trabalho nem alterar colegas.
+              Uma folga adicional decidida manualmente fica registada como
+              exceção explícita à contagem habitual, sem representar férias,
+              licença ou presença efetiva. Só aplica a alteração se a proposta
+              inteira continuar válida.</p>
+            <div className="daily-workday-grid">
+              {activeMemberIds.map(id=>{
+                const works=data.some(a=>a.date===selectedDate&&a.memberId===id);
+                const locked=manualEdit?.lockedWorkdays[id+"|"+selectedDate];
+                return <div className={"daily-workday-row"+
+                  (editFeedback?.source==="day"&&editFeedback.memberId===id
+                    ?" has-feedback":"")} key={id}>
+                  <span><strong>{memberLabel(id,names)}</strong>
+                    {locked!==undefined&&<small>Decisão manual</small>}</span>
+                  <select aria-label={"Trabalha neste dia: "+memberLabel(id,names)}
+                    value={works?"yes":"no"}
+                    disabled={!timelineEditable||dragCandidate!==null}
+                    onChange={event=>setMemberWorkday(id,event.target.value==="yes")}>
+                    <option value="yes">Trabalha</option>
+                    <option value="no">Não trabalha</option>
+                  </select>
+                  {editFeedback?.source==="day"&&editFeedback.memberId===id&&
+                    <small className={"daily-member-feedback"+
+                      (editFeedback.kind==="success"?" is-success":"")}
+                      role={editFeedback.kind==="error"?"alert":"status"}>
+                      {editFeedback.message}
+                    </small>}
+                </div>;
+              })}
+            </div>
+          </section>}
+          {lastRebalance&&manualEdit&&!dragCandidate&&
+            <details className="daily-rebalance-summary" open>
+              <summary>Reequilíbrio de {memberLabel(lastRebalance.memberId,names)}
+                {" · "}{lastRebalance.changes.length} dias ajustados
+                {" · "}{formatHours(lastRebalance.totalMinutes)}
+              </summary>
+              <p>Período: {lastRebalance.periodLabel}. Alterações por guardar.</p>
+              <ul>{lastRebalance.changes.map(change=><li key={change.date}>
+                <strong>{change.date}</strong>{" · "}
+                {change.before
+                  ?change.before.start+"–"+change.before.end:"Sem turno"}
+                {" → "}
+                {change.after
+                  ?change.after.start+"–"+change.after.end:"Sem turno"}
+                {" ("}{formatHours(change.after?assignmentMinutes(change.after):0)}
+                {")"}
+              </li>)}</ul>
+            </details>}
           {manualEdit && !dragCandidate && report?.status==="invalid" &&
             <div className="daily-edit-conflicts" role="alert">
               <strong>Alteração com conflitos</strong>

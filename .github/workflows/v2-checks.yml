@@ -6,6 +6,8 @@ on:
   pull_request:
     branches:
       - main
+      # PR102 is based on the private integration branch pending main merge.
+      - feature/2027-private-integration
 jobs:
   foundation:
     runs-on: ubuntu-latest
