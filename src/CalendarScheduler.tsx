@@ -1198,7 +1198,9 @@ function MonthWorkspace({
               {activeMemberIds.map(id=>{
                 const works=data.some(a=>a.date===selectedDate&&a.memberId===id);
                 const locked=manualEdit?.lockedWorkdays[id+"|"+selectedDate];
-                return <div className="daily-workday-row" key={id}>
+                return <div className={"daily-workday-row"+
+                  (editFeedback?.source==="day"&&editFeedback.memberId===id
+                    ?" has-feedback":"")} key={id}>
                   <span><strong>{memberLabel(id,names)}</strong>
                     {locked!==undefined&&<small>Decisão manual</small>}</span>
                   <select aria-label={"Trabalha neste dia: "+memberLabel(id,names)}
