@@ -128,9 +128,19 @@ test("PR102: descanso fixo e falha de cobertura impedem alterações sem criar h
   assert.equal(blocked.ok,false);
   const base=setup();
   const original=JSON.stringify(base.assignments);
-  // B and C both pause at 13:00; D is the sole cover for that interval.
-  const coverageGap=rebalanceWorkday({...base,date:"2027-01-04",
-    memberId:D,works:false});
+  // Construct a CERTIFIED day with B as the only opener (08:30–09:00)
+  // and closer (18:00–19:00). The base fixture had A covering D's meal
+  // interval, so removing D was legitimately feasible, not a coverage gap.
+  const uniqueCover=base.assignments.map(assignment=>
+    assignment.date==="2027-01-04"&&assignment.memberId===C
+      ?{...assignment,start:"09:00",end:"18:00",
+        mealBreak:{start:"12:00",end:"13:00"}}
+      :assignment);
+  assert.equal(certifySchedule({...base.certification,
+    candidateAssignments:uniqueCover}).status,"valid",
+    "a prova de falha deve partir de uma proposta sem conflitos");
+  const coverageGap=rebalanceWorkday({...base,assignments:uniqueCover,
+    date:"2027-01-04",memberId:B,works:false});
   assert.equal(coverageGap.ok,false,"não pode retirar a única cobertura");
   if(!coverageGap.ok)assert.match(coverageGap.message,/sem cobertura/);
   const noReplacement=rebalanceWorkday({...base,date:"2027-01-09",
@@ -143,7 +153,18 @@ test("PR102: recusa recalcular propostas de origem inválida ou datas fora do m�
   const base=setup();
   assert.equal(rebalanceWorkday({...base,date:"2027-02-01",
     memberId:A,works:true}).ok,false);
-  const invalid=base.assignments.filter(a=>!(a.memberId===D&&a.date==="2027-01-04"));
-  assert.equal(rebalanceWorkday({...base,assignments:invalid,date:"2027-01-10",
-    memberId:A,works:true}).ok,false);
+  // The original test removed D only, but A still covered that interval.
+  // Remove ALL colleagues that can open or close on Jan 4, leaving only
+  // A (09:00–18:00) against 08:30–19:00 opening hours.
+  const invalid=base.assignments.filter(a=>
+    a.date!=="2027-01-04"||a.memberId===A);
+  const invalidCertificate=certifySchedule({...base.certification,
+    candidateAssignments:invalid});
+  assert.equal(invalidCertificate.status,"invalid");
+  assert.ok(invalidCertificate.issues.some(i=>i.code==="OPENING_UNCOVERED"),
+    "a entrada deve ter realmente uma violação HARD");
+  const attempt=rebalanceWorkday({...base,assignments:invalid,
+    date:"2027-01-10",memberId:A,works:true});
+  assert.equal(attempt.ok,false);
+  if(!attempt.ok)assert.match(attempt.message,/Corrige os conflitos/);
 });
