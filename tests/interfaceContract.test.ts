@@ -99,7 +99,7 @@ test("O calendário pode filtrar por colaborador sem alterar geração ou grava�
   assert.match(calendarScheduler,/O filtro mostra apenas este colaborador/);
   // Both certification and persistence must still receive ALL assignments.
   assert.match(calendarScheduler,/year,month,candidates,revision/);
-  assert.match(calendarScheduler,/certificationForSaved\(currentSources,year,month,\s*candidates,\[\],preview\?"v3":savedPolicy\?\?"v2",hoursPolicy,activeFunctionalPolicy\)/);
+  assert.match(calendarScheduler,/certificationForSaved\(currentSources,year,month,\s*candidates,\[\],preview\?"v3":savedPolicy\?\?"v2",hoursPolicy,activeFunctionalPolicy,\s*manualEdit\?\.manualNonWorkExceptions\?\?\(preview\?\[\]:savedNonWorkExceptions\)\)/);
   assert.match(calendarScheduler,/hoursPolicy:"rolling28"/);
   assert.match(calendarScheduler,/calculateRolling28Day\(/);
   assert.match(calendarScheduler,/manualEdit\?\.assignments\?\?preview\?\.candidateAssignments/);
