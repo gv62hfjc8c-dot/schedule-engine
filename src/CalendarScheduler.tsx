@@ -18,12 +18,12 @@ import {assignmentMinutes,type WorkAssignment} from "./workAssignments";
 import {calendarScheduleView} from "./calendarScheduleView";
 import type {MealBreak} from "./mealBreaks";
 import {calculateRolling28Day} from "./rolling28Day";
-import {enumerateCivilDays,resolvePlanningPeriod} from "./schedulePeriods";
+import {addCivilDays,enumerateCivilDays,resolvePlanningPeriod} from "./schedulePeriods";
 import {buildDailyTimeline} from "./dailyTimeline";
 import {DayScheduleTimeline} from "./DayScheduleTimeline";
 import type {WeeklyOpeningHours} from "./operatingHours";
 import {moveTimelineAssignment,type TimelineMove} from "./timelineEditing";
-import {rebalanceWorkday} from "./workdayRebalancer";
+import {rebalanceWorkday,type WorkdayChange} from "./workdayRebalancer";
 import {restRecordsFromRotation,reconcilePlannedRest,validatePlannedRest,type PlannedRestWeekMember} from "./plannedRest";
 import {evaluateDailyStaffing} from "./dailyStaffingBalance";
 import {
@@ -150,6 +150,10 @@ function MonthWorkspace({
   );
   const [preview,setPreview]=useState<GenerationResult|null>(null);
   const [manualEdit,setManualEdit]=useState<ManualEdit|null>(null);
+  const [lastRebalance,setLastRebalance]=useState<{
+    memberId:string;periodLabel:string;changes:WorkdayChange[];
+    totalMinutes:number;
+  }|null>(null);
   // A moving pointer can temporarily alter coverage without certifying the
   // entire month for every pixel. Only the released position is committed.
   const [dragCandidate,setDragCandidate]=useState<WorkAssignment[]|null>(null);
@@ -351,11 +355,13 @@ function MonthWorkspace({
           preview?preview.functionalCoveragePolicy:savedFunctionalPolicy,
       };
     });
+    setLastRebalance(null);
     setFeedback(null);
   }
 
   function undoTimelineEdit(){
     setDragCandidate(null);
+    setLastRebalance(null);
     setManualEdit(previous=>{
       if(!previous || previous.history.length===0)return previous;
       const before=previous.history[previous.history.length-1];
@@ -369,6 +375,7 @@ function MonthWorkspace({
 
   function discardTimelineEdits(){
     setDragCandidate(null);
+    setLastRebalance(null);
     setManualEdit(null);
     setFeedback(null);
   }
@@ -404,6 +411,7 @@ function MonthWorkspace({
       },
     });
     if(!result.ok){
+      setLastRebalance(null);
       setFeedback({kind:"error",message:result.message+
         (result.issues?.length?" "+result.issues[0].message:"")});
       return;
@@ -421,6 +429,11 @@ function MonthWorkspace({
         preview?"rolling28":savedHoursPolicy,
       functionalCoveragePolicy:manualEdit?manualEdit.functionalCoveragePolicy:
         preview?preview.functionalCoveragePolicy:savedFunctionalPolicy,
+    });
+    setLastRebalance({
+      memberId,periodLabel:result.period.start+" a "+
+        addCivilDays(result.period.endExclusive,-1),
+      changes:result.changes,totalMinutes:result.afterMinutes,
     });
     setFeedback({kind:"success",message:
       (works?"Dia de trabalho adicionado. ":"Dia sem trabalho confirmado. ")+
@@ -458,6 +471,7 @@ function MonthWorkspace({
     });
     setPreview(result);
     setManualEdit(null);
+    setLastRebalance(null);
     setDragCandidate(null);
     setHoursHistory(sources.hoursHistory);
     setSourceSignature(JSON.stringify(sources));
@@ -704,6 +718,7 @@ function MonthWorkspace({
     setSavedReport(currentReport);
     setPreview(null);
     setManualEdit(null);
+    setLastRebalance(null);
     setDragCandidate(null);
     setSourceSignature(null);
     setFeedback({kind:"success",message:"Proposta de "+monthLabel(year,month-1)+
@@ -1124,6 +1139,24 @@ function MonthWorkspace({
               })}
             </div>
           </section>}
+          {lastRebalance&&manualEdit&&!dragCandidate&&
+            <details className="daily-rebalance-summary" open>
+              <summary>Reequilíbrio de {memberLabel(lastRebalance.memberId,names)}
+                {" · "}{lastRebalance.changes.length} dias ajustados
+                {" · "}{formatHours(lastRebalance.totalMinutes)}
+              </summary>
+              <p>Período: {lastRebalance.periodLabel}. Alterações por guardar.</p>
+              <ul>{lastRebalance.changes.map(change=><li key={change.date}>
+                <strong>{change.date}</strong>{" · "}
+                {change.before
+                  ?change.before.start+"–"+change.before.end:"Sem turno"}
+                {" → "}
+                {change.after
+                  ?change.after.start+"–"+change.after.end:"Sem turno"}
+                {" ("}{formatHours(change.after?assignmentMinutes(change.after):0)}
+                {")"}
+              </li>)}</ul>
+            </details>}
           {manualEdit && !dragCandidate && report?.status==="invalid" &&
             <div className="daily-edit-conflicts" role="alert">
               <strong>Alteração com conflitos</strong>
