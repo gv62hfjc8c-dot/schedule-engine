@@ -24,6 +24,7 @@ import {DayScheduleTimeline} from "./DayScheduleTimeline";
 import type {WeeklyOpeningHours} from "./operatingHours";
 import {moveTimelineAssignment,type TimelineMove} from "./timelineEditing";
 import {rebalanceWorkday,rebalanceShiftLength,type WorkdayChange} from "./workdayRebalancer";
+import type {ManualNonWorkException} from "./manualNonWorkExceptions";
 import {restRecordsFromRotation,reconcilePlannedRest,validatePlannedRest,type PlannedRestWeekMember} from "./plannedRest";
 import {evaluateDailyStaffing} from "./dailyStaffingBalance";
 import {
@@ -47,6 +48,8 @@ interface ManualEdit {
   /** Explicit decisions survive subsequent rebalances in the same edit session. */
   lockedWorkdays:Record<string,boolean>;
   lockHistory:Record<string,boolean>[];
+  manualNonWorkExceptions:ManualNonWorkException[];
+  exceptionHistory:ManualNonWorkException[][];
   sources:SourceSnapshot;
   sourceSignature:string;
   hoursPolicy:"rolling28"|undefined;
@@ -78,7 +81,8 @@ function certificationForSaved(
   assignments:WorkAssignment[],
   mealBreaks:MealBreak[]=[],mealBreakPolicy:"v1"|"v2"|"v3"|undefined=undefined,
   hoursPolicy:"rolling28"|undefined=undefined,
-  functionalCoveragePolicy:"qualified50"|undefined=undefined
+  functionalCoveragePolicy:"qualified50"|undefined=undefined,
+  manualNonWorkExceptions:readonly ManualNonWorkException[]=[],
 ):CertificationReport|null {
   if(sources.team.status!=="loaded"||
     sources.opening.status!=="loaded"||!sources.context.ok)return null;
@@ -87,6 +91,7 @@ function certificationForSaved(
     team:sources.team.value,openingHours:sources.opening.value,
     externalContext:sources.context.context,candidateAssignments:assignments,
     mealBreaks,mealBreakPolicy,hoursPolicy,functionalCoveragePolicy,
+    manualNonWorkExceptions,
     ...(sources.planningStart.status==="loaded"
       ?{planningStartDate:sources.planningStart.date}:{}),
   });
@@ -141,6 +146,9 @@ function MonthWorkspace({
   const [savedRotationRest,setSavedRotationRest]=useState<PlannedRestWeekMember[]|null>(
     ()=>initial.status==="loaded"&&initial.rotationRest!==undefined
       ?initial.rotationRest:null
+  );
+  const [savedNonWorkExceptions,setSavedNonWorkExceptions]=useState<ManualNonWorkException[]>(
+    ()=>initial.status==="loaded"?initial.manualNonWorkExceptions??[]:[]
   );
   const [hoursHistory,setHoursHistory]=useState(
     ()=>readPriorRollingHistoryFromBrowser(year,month)
@@ -206,7 +214,7 @@ function MonthWorkspace({
     return certificationForSaved(loadSources(year,month),year,month,
       initial.assignments,initial.mealBreaks,
       initial.mealBreakPolicy,initial.hoursPolicy,
-      initial.functionalCoveragePolicy);
+      initial.functionalCoveragePolicy,initial.manualNonWorkExceptions??[]);
   });
   const data=dragCandidate??manualEdit?.assignments??
     preview?.candidateAssignments??saved??[];
@@ -218,7 +226,7 @@ function MonthWorkspace({
   const manualReport=useMemo(()=>manualEdit
     ?certificationForSaved(manualEdit.sources,year,month,
       manualEdit.assignments,[],preview?"v3":savedPolicy??"v2",manualEdit.hoursPolicy,
-      manualEdit.functionalCoveragePolicy)
+      manualEdit.functionalCoveragePolicy,manualEdit.manualNonWorkExceptions)
     :null,[manualEdit,year,month,preview,savedPolicy]);
   const report=manualEdit?manualReport:
     preview?.certification??(legacyDraft?null:savedReport);
@@ -327,6 +335,8 @@ function MonthWorkspace({
 
   function commitTimelineMove(move:TimelineMove){
     setDragCandidate(null);
+    const existingExceptions=manualEdit?.manualNonWorkExceptions??
+      (preview?[]:savedNonWorkExceptions);
     if(!timelineEditable)return;
     const base=manualEdit?.assignments??preview?.candidateAssignments??saved??[];
     const moved=moveTimelineAssignment(base,move);
@@ -366,6 +376,7 @@ function MonthWorkspace({
             preview?"rolling28":savedHoursPolicy,
           functionalCoveragePolicy:manualEdit?manualEdit.functionalCoveragePolicy:
             preview?preview.functionalCoveragePolicy:savedFunctionalPolicy,
+          manualNonWorkExceptions:existingExceptions,
         },
       });
       if(!result.ok){
@@ -380,6 +391,8 @@ function MonthWorkspace({
         history:[...(manualEdit?.history??[]),[...base]],
         lockedWorkdays:{...oldLocks},
         lockHistory:[...(manualEdit?.lockHistory??[]),{...oldLocks}],
+        manualNonWorkExceptions:result.manualNonWorkExceptions,
+        exceptionHistory:[...(manualEdit?.exceptionHistory??[]),existingExceptions],
         sources:manualEdit?.sources??sources,
         sourceSignature:manualEdit?.sourceSignature??signature,
         hoursPolicy:manualEdit?manualEdit.hoursPolicy:
@@ -407,6 +420,10 @@ function MonthWorkspace({
         lockedWorkdays:previous?.lockedWorkdays??{},
         lockHistory:[...(previous?.lockHistory??[]),
           {...(previous?.lockedWorkdays??{})}],
+        manualNonWorkExceptions:previous?.manualNonWorkExceptions??
+          (preview?[]:savedNonWorkExceptions),
+        exceptionHistory:[...(previous?.exceptionHistory??[]),
+          previous?.manualNonWorkExceptions??(preview?[]:savedNonWorkExceptions)],
         sources:previous?.sources??sources,
         sourceSignature:previous?.sourceSignature??signature,
         hoursPolicy:previous?previous.hoursPolicy:
@@ -429,8 +446,11 @@ function MonthWorkspace({
       const before=previous.history[previous.history.length-1];
       const history=previous.history.slice(0,-1);
       const lockHistory=previous.lockHistory.slice(0,-1);
+      const exceptionHistory=previous.exceptionHistory.slice(0,-1);
       return history.length===0?null:{...previous,assignments:before,history,
-        lockedWorkdays:previous.lockHistory.at(-1)??{},lockHistory};
+        lockedWorkdays:previous.lockHistory.at(-1)??{},lockHistory,
+        manualNonWorkExceptions:previous.exceptionHistory.at(-1)??[],
+        exceptionHistory};
     });
     setFeedback(null);
   }
@@ -445,6 +465,8 @@ function MonthWorkspace({
 
   function setMemberWorkday(memberId:string,works:boolean){
     if(!selectedDate||!timelineEditable||dragCandidate!==null)return;
+    const existingExceptions=manualEdit?.manualNonWorkExceptions??
+      (preview?[]:savedNonWorkExceptions);
     setEditFeedback(null);
     const sources=loadSources(year,month);
     const problem=sourceError(sources);
@@ -472,6 +494,7 @@ function MonthWorkspace({
         mealBreakPolicy:policy,hoursPolicy:preview?"rolling28":savedHoursPolicy,
         functionalCoveragePolicy:preview?preview.functionalCoveragePolicy:
           savedFunctionalPolicy,
+        manualNonWorkExceptions:existingExceptions,
       },
     });
     if(!result.ok){
@@ -487,6 +510,8 @@ function MonthWorkspace({
       history:[...(manualEdit?.history??[]),[...before]],
       lockedWorkdays:{...oldLocks,[key]:works},
       lockHistory:[...(manualEdit?.lockHistory??[]),{...oldLocks}],
+      manualNonWorkExceptions:result.manualNonWorkExceptions,
+      exceptionHistory:[...(manualEdit?.exceptionHistory??[]),existingExceptions],
       sources:manualEdit?.sources??sources,
       sourceSignature:manualEdit?.sourceSignature??signature,
       hoursPolicy:manualEdit?manualEdit.hoursPolicy:
@@ -655,7 +680,8 @@ function MonthWorkspace({
         ?certificationForSaved(currentSources,year,month,
           monthAssignments,legacyMealBreaks,
           mealBreakPolicy??undefined,hoursPolicy??undefined,
-          activeFunctionalPolicy)
+          activeFunctionalPolicy,
+          manualEdit?.manualNonWorkExceptions??(preview?[]:savedNonWorkExceptions))
         :null;
       const snapshot=buildScheduleDiagnostic({
         exportedAt:new Date().toISOString(),
@@ -750,7 +776,8 @@ function MonthWorkspace({
     }
     // Always certify the FULL edited month again, not only the selected day.
     const currentReport=certificationForSaved(currentSources,year,month,
-      candidates,[],preview?"v3":savedPolicy??"v2",hoursPolicy,activeFunctionalPolicy);
+      candidates,[],preview?"v3":savedPolicy??"v2",hoursPolicy,activeFunctionalPolicy,
+      manualEdit?.manualNonWorkExceptions??(preview?[]:savedNonWorkExceptions));
     if(!currentReport || currentReport.status==="invalid"){
       setFeedback({kind:"error",message:
         "A edição contém conflitos obrigatórios. Corrige-os antes de guardar a proposta."});
@@ -768,7 +795,8 @@ function MonthWorkspace({
         :preview===null?savedRotationRest??undefined:undefined;
     const result=saveMonthlyDraftToBrowser(
       year,month,candidates,revision,
-      undefined,preview?"v3":savedPolicy??"v2",hoursPolicy,rest,activeFunctionalPolicy
+      undefined,preview?"v3":savedPolicy??"v2",hoursPolicy,rest,activeFunctionalPolicy,
+      manualEdit?.manualNonWorkExceptions??(preview?[]:savedNonWorkExceptions)
     );
     if(!result.ok){
       setFeedback({kind:"error",message:result.message});
@@ -780,6 +808,7 @@ function MonthWorkspace({
     setSavedHoursPolicy(result.hoursPolicy);
     setSavedFunctionalPolicy(result.functionalCoveragePolicy);
     setSavedRotationRest(result.rotationRest??null);
+    setSavedNonWorkExceptions(result.manualNonWorkExceptions??[]);
     setRevision(result.revision);
     setSavedReport(currentReport);
     setPreview(null);
