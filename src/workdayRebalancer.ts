@@ -237,6 +237,14 @@ export function rebalanceWorkday(input:WorkdayRebalanceInput):WorkdayRebalanceRe
   const current=source.find(a=>a.date===date)??null;
   if(Boolean(current)===works)
     return {ok:false,message:"Esse estado já está atribuído ao colaborador."};
+  const openingDay=parsedHours.value.days[civilDayOfWeek(date)];
+  if(works && openingDay.intervals.length===0)
+    return {ok:false,message:"A empresa está encerrada nesse dia. Configura primeiro uma exceção de funcionamento."};
+  if(works && member.fixedDaysOff?.includes(openingDay.day))
+    return {ok:false,message:"Este dia é um descanso fixo do colaborador e não pode ser atribuído automaticamente."};
+  if(!works && !coversOpening(date,parsedHours.value,
+      assignments.filter(a=>a.memberId!==memberId&&a.date===date),null))
+    return {ok:false,message:"Retirar esta pessoa deixaria o funcionamento sem cobertura. É necessário alterar também outro colaborador; nenhum horário foi modificado."};
   const locked=input.lockedWorkdays??{};
   const scope=workdayPeriod(month,date);
   const range=scope.range;
