@@ -314,7 +314,9 @@ export function rebalanceWorkday(input:WorkdayRebalanceInput):WorkdayRebalanceRe
     // The policy is exact on complete civil weeks; avoid manufacturing a
     // different number of working days during an ordinary Sunday edit.
     selectedWeek.length===7;
-  const swaps=mustSwap?alternatives.slice(0,LIMIT_PATTERNS):[null];
+  // Removing a shift must NEVER silently create a new workday elsewhere.
+  // Adding a day may swap an existing workday to respect exact weekly rest.
+  const swaps=works && mustSwap?alternatives.slice(0,LIMIT_PATTERNS):[null];
   if(swaps.length===0)
     return {ok:false,message:works
       ?"Não existe outro dia de trabalho substituível nesta semana sem contrariar os descansos definidos."
@@ -376,9 +378,13 @@ export function rebalanceWorkday(input:WorkdayRebalanceInput):WorkdayRebalanceRe
   }
   if(!winner)return {
     ok:false,
-    message:firstIssues?.length
-      ?"A compensação proposta não respeita todas as regras obrigatórias. Nenhum horário foi alterado."
-      :"Não é possível atingir o objetivo de horas neste período sem alterar outros colaboradores, períodos protegidos ou regras obrigatórias.",
+    message:!works && firstIssues?.some(i=>i.code==="WEEKLY_DAYS_OFF_MISMATCH")
+      ?"A configuração atual exige um número exato de folgas por semana. Retirar este turno sem criar outro dia de trabalho aumentaria as folgas e violaria essa regra. O horário não foi alterado."
+      :firstIssues?.length
+        ?"A compensação proposta não respeita todas as regras obrigatórias. Nenhum horário foi alterado."
+        :!works
+          ?"Não há capacidade suficiente nos dias já trabalhados para compensar estas horas sem acrescentar outro turno. Nenhum dia de trabalho foi criado."
+          :"Não é possível atingir o objetivo de horas neste período sem alterar outros colaboradores, períodos protegidos ou regras obrigatórias.",
     ...(firstIssues?{issues:firstIssues}:{}),
   };
   return {
