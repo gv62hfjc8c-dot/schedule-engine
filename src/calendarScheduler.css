@@ -790,3 +790,53 @@
   max-height: 240px;
   overflow-y: auto;
 }
+
+/* PR102 — shift edge resizing, distinct from moving the whole shift. */
+.daily-timeline-resize-handle {
+  position: absolute;
+  z-index: 8;
+  top: 5px;
+  bottom: 5px;
+  transform: translateX(-50%);
+  width: 13px;
+  border: 1px solid #d5faff;
+  border-radius: 4px;
+  background: #d3f0f3;
+  box-shadow: 0 0 0 2px #143f4b;
+  padding: 0;
+  touch-action: none;
+  cursor: ew-resize;
+}
+.daily-timeline-resize-handle:hover {
+  background: #ffffff;
+  box-shadow: 0 0 0 3px #4c9fa5;
+}
+.daily-timeline-resize-handle:focus-visible {
+  outline: 3px solid #fff4bb;
+  outline-offset: 3px;
+}
+.daily-detail-feedback {
+  padding: 11px 13px;
+  margin: 12px 0;
+  border-radius: 9px;
+  border: 1px solid #8e5764;
+  color: #ffe4e5;
+  background: #4a2d37;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.daily-detail-feedback.is-success {
+  border-color: #3a817d;
+  color: #d0f8e9;
+  background: #244746;
+}
+.daily-workday-row.has-feedback {
+  flex-wrap: wrap;
+  border-color: #b57b7b;
+}
+.daily-workday-row .daily-member-feedback {
+  width: 100%;
+  color: #ffe1d8;
+  font-size: 12px;
+  line-height: 1.5;
+}
