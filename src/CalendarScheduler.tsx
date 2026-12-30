@@ -23,6 +23,7 @@ import {buildDailyTimeline} from "./dailyTimeline";
 import {DayScheduleTimeline} from "./DayScheduleTimeline";
 import type {WeeklyOpeningHours} from "./operatingHours";
 import {moveTimelineAssignment,type TimelineMove} from "./timelineEditing";
+import {rebalanceWorkday} from "./workdayRebalancer";
 import {restRecordsFromRotation,validatePlannedRest,type PlannedRestWeekMember} from "./plannedRest";
 import {evaluateDailyStaffing} from "./dailyStaffingBalance";
 import {
@@ -43,6 +44,9 @@ interface SourceSnapshot {
 interface ManualEdit {
   assignments:WorkAssignment[];
   history:WorkAssignment[][];
+  /** Explicit decisions survive subsequent rebalances in the same edit session. */
+  lockedWorkdays:Record<string,boolean>;
+  lockHistory:Record<string,boolean>[];
   sources:SourceSnapshot;
   sourceSignature:string;
   hoursPolicy:"rolling28"|undefined;
@@ -333,6 +337,9 @@ function MonthWorkspace({
       return {
         assignments:changed.assignments,
         history:[...(previous?.history??[]),[...before]],
+        lockedWorkdays:previous?.lockedWorkdays??{},
+        lockHistory:[...(previous?.lockHistory??[]),
+          {...(previous?.lockedWorkdays??{})}],
         sources:previous?.sources??sources,
         sourceSignature:previous?.sourceSignature??signature,
         hoursPolicy:previous?previous.hoursPolicy:
@@ -350,7 +357,9 @@ function MonthWorkspace({
       if(!previous || previous.history.length===0)return previous;
       const before=previous.history[previous.history.length-1];
       const history=previous.history.slice(0,-1);
-      return history.length===0?null:{...previous,assignments:before,history};
+      const lockHistory=previous.lockHistory.slice(0,-1);
+      return history.length===0?null:{...previous,assignments:before,history,
+        lockedWorkdays:previous.lockHistory.at(-1)??{},lockHistory};
     });
     setFeedback(null);
   }
@@ -359,6 +368,64 @@ function MonthWorkspace({
     setDragCandidate(null);
     setManualEdit(null);
     setFeedback(null);
+  }
+
+  function setMemberWorkday(memberId:string,works:boolean){
+    if(!selectedDate||!timelineEditable||dragCandidate!==null)return;
+    const sources=loadSources(year,month);
+    const problem=sourceError(sources);
+    if(problem){setFeedback({kind:"error",message:problem});return;}
+    if(sources.team.status!=="loaded"||sources.opening.status!=="loaded"||
+      !sources.context.ok)return;
+    const signature=JSON.stringify(sources);
+    const expected=manualEdit?.sourceSignature??(preview?sourceSignature:null);
+    if(expected!==null&&signature!==expected){
+      setFeedback({kind:"error",message:
+        "A configuração mudou desde a geração desta proposta. Reabre ou regenera antes de editar."});
+      return;
+    }
+    const before=manualEdit?.assignments??preview?.candidateAssignments??saved??[];
+    const policy=preview?"v3":savedPolicy??"v2";
+    const result=rebalanceWorkday({
+      date:selectedDate,memberId,works,assignments:before,
+      lockedWorkdays:manualEdit?.lockedWorkdays,
+      certification:{
+        period:{mode:"monthly",year,month},
+        team:sources.team.value,openingHours:sources.opening.value,
+        externalContext:sources.context.context,
+        ...(sources.planningStart.status==="loaded"
+          ?{planningStartDate:sources.planningStart.date}:{}),
+        mealBreakPolicy:policy,hoursPolicy:preview?"rolling28":savedHoursPolicy,
+        functionalCoveragePolicy:preview?preview.functionalCoveragePolicy:
+          savedFunctionalPolicy,
+      },
+    });
+    if(!result.ok){
+      setFeedback({kind:"error",message:result.message+
+        (result.issues?.length?" "+result.issues[0].message:"")});
+      return;
+    }
+    const key=memberId+"|"+selectedDate;
+    const oldLocks=manualEdit?.lockedWorkdays??{};
+    setManualEdit({
+      assignments:result.assignments,
+      history:[...(manualEdit?.history??[]),[...before]],
+      lockedWorkdays:{...oldLocks,[key]:works},
+      lockHistory:[...(manualEdit?.lockHistory??[]),{...oldLocks}],
+      sources:manualEdit?.sources??sources,
+      sourceSignature:manualEdit?.sourceSignature??signature,
+      hoursPolicy:manualEdit?manualEdit.hoursPolicy:
+        preview?"rolling28":savedHoursPolicy,
+      functionalCoveragePolicy:manualEdit?manualEdit.functionalCoveragePolicy:
+        preview?preview.functionalCoveragePolicy:savedFunctionalPolicy,
+    });
+    setFeedback({kind:"success",message:
+      (works?"Dia de trabalho adicionado. ":"Dia sem trabalho confirmado. ")+
+      result.changes.length+" dias ajustados para "+memberLabel(memberId,names)+
+      "; total "+formatHours(result.afterMinutes)+
+      (result.periodKind==="28d"
+        ?" no ciclo de 28 dias.":" no período parcial do mês.")+
+      " Revê os turnos alterados antes de guardar."});
   }
 
   function generate(){
@@ -1025,6 +1092,30 @@ function MonthWorkspace({
               editable={timelineEditable}
               onPreviewMove={previewTimelineMove}
               onCommitMove={commitTimelineMove}/>}
+          {selectedDate&&hasMonthProposal&&<section className="daily-workday-controls"
+            aria-label="Editar dias de trabalho">
+            <h3>Trabalha neste dia?</h3>
+            <p>Altera a presença de um colaborador. O motor procura compensar
+              as horas no período de referência sem mexer nos turnos dos colegas.
+              Só aplica a alteração quando toda a proposta continua válida.</p>
+            <div className="daily-workday-grid">
+              {activeMemberIds.map(id=>{
+                const works=data.some(a=>a.date===selectedDate&&a.memberId===id);
+                const locked=manualEdit?.lockedWorkdays[id+"|"+selectedDate];
+                return <div className="daily-workday-row" key={id}>
+                  <span><strong>{memberLabel(id,names)}</strong>
+                    {locked!==undefined&&<small>Decisão manual</small>}</span>
+                  <select aria-label={"Trabalha neste dia: "+memberLabel(id,names)}
+                    value={works?"yes":"no"}
+                    disabled={!timelineEditable||dragCandidate!==null}
+                    onChange={event=>setMemberWorkday(id,event.target.value==="yes")}>
+                    <option value="yes">Trabalha</option>
+                    <option value="no">Não trabalha</option>
+                  </select>
+                </div>;
+              })}
+            </div>
+          </section>}
           {manualEdit && !dragCandidate && report?.status==="invalid" &&
             <div className="daily-edit-conflicts" role="alert">
               <strong>Alteração com conflitos</strong>
