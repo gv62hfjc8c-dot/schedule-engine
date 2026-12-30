@@ -113,10 +113,23 @@ test("PR102: retirar o domingo reequilibra e conserva decisão explicitamente bl
     memberId:A,works:false,lockedWorkdays:{[A+"|2027-01-10"]:true,
       [A+"|2027-01-17"]:true},
   });
-  assert.equal(removed.ok,false,
-    "sem adicionar um novo turno, a regra atual de folgas exatas impede a retirada");
-  if(!removed.ok)assert.match(removed.message,/exatamente 2 dias de descanso/);
-  assert.equal(cycleMinutes(second.assignments),9600);
+  assert.equal(removed.ok,true,removed.ok?"":removed.message);
+  if(!removed.ok)return;
+  assert.equal(removed.assignments.some(a=>a.memberId===A&&
+    a.date==="2027-01-10"),false);
+  assert.ok(removed.assignments.some(a=>a.memberId===A&&a.date==="2027-01-17"));
+  assert.equal(removed.changes.some(c=>c.before===null&&c.after!==null),false,
+    "retirar o domingo não pode criar um novo dia de trabalho");
+  assert.equal(cycleMinutes(removed.assignments),9600);
+  assert.deepEqual(removed.manualNonWorkExceptions,
+    [{memberId:A,date:"2027-01-10"}]);
+  assert.equal(certifySchedule({...base.certification,
+    candidateAssignments:removed.assignments,
+    manualNonWorkExceptions:removed.manualNonWorkExceptions}).status,"valid");
+  assert.ok(certifySchedule({...base.certification,
+    candidateAssignments:removed.assignments}).issues.some(issue=>
+      issue.code==="WEEKLY_DAYS_OFF_MISMATCH"),
+    "retirar a exceção explícita volta a tornar o descanso extra inválido");
 });
 
 test("PR102: descanso fixo e falha de cobertura impedem alterações sem criar horários inválidos",()=>{
@@ -212,6 +225,27 @@ test("PR102: redimensionar pela extremidade compensa noutros turnos existentes",
   untouchedColleagues(base.assignments,result.assignments);
   assert.equal(certifySchedule({...base.certification,
     candidateAssignments:result.assignments}).status,"valid");
+});
+
+test("PR102: prolongar a jornada reposiciona automaticamente a pausa V3",()=>{
+  const base=setup();
+  const original=base.assignments.find(a=>a.memberId===A&&
+    a.date==="2027-01-04")!;
+  assert.deepEqual(original.mealBreak,{start:"12:00",end:"13:00"});
+  const resized={...original,end:"18:15"};
+  const result=rebalanceShiftLength({...base,original,resized});
+  assert.equal(result.ok,true,result.ok?"":result.message);
+  if(!result.ok)return;
+  const fixed=result.assignments.find(a=>a.memberId===A&&
+    a.date==="2027-01-04")!;
+  assert.equal(fixed.end,"18:15");
+  assert.ok(fixed.mealBreak!.start>"12:00",
+    "a refeição deve ser deslocada para não ultrapassar 5h após a pausa");
+  assert.ok(fixed.mealBreak!.end<="13:15");
+  assert.equal(cycleMinutes(result.assignments),9600);
+  assert.equal(certifySchedule({...base.certification,
+    candidateAssignments:result.assignments}).status,"valid");
+  untouchedColleagues(base.assignments,result.assignments);
 });
 
 test("PR102: redimensionar nunca altera um domingo curto para turno parcial",()=>{
