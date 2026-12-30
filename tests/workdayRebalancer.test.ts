@@ -118,9 +118,11 @@ test("PR102: descanso fixo e falha de cobertura impedem alterações sem criar h
   assert.equal(blocked.ok,false);
   const base=setup();
   const original=JSON.stringify(base.assignments);
-  // Remove B's working day: C's lunch is covered by D, but D only starts at
-  // noon; this is still feasible, so use a date where a unique opener matters
-  // by excluding the other B/C colleague in a separately certified fixture.
+  // B and C both pause at 13:00; D is the sole cover for that interval.
+  const coverageGap=rebalanceWorkday({...base,date:"2027-01-04",
+    memberId:D,works:false});
+  assert.equal(coverageGap.ok,false,"não pode retirar a única cobertura");
+  if(!coverageGap.ok)assert.match(coverageGap.message,/sem cobertura/);
   const noReplacement=rebalanceWorkday({...base,date:"2027-01-09",
     memberId:A,works:false});
   assert.equal(noReplacement.ok,false,"ausência já existente não é uma nova edição");
