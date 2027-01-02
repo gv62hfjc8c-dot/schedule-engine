@@ -6,6 +6,7 @@ import {
   assignmentsOverlap,validateWorkAssignment,type WorkAssignment,
 } from "./workAssignments";
 import type {ExternalScheduleContext} from "./certifySchedule";
+import {announceLocalDraftSave} from "./cloudSyncEvents";
 import {validateManualNonWorkExceptions,type ManualNonWorkException} from "./manualNonWorkExceptions";
 import {validateMealBreak,V3_MAX_CONTINUOUS_WORK_MINUTES,type MealBreak} from "./mealBreaks";
 import {
@@ -313,11 +314,15 @@ export function saveMonthlyDraftToBrowser(
   functionalCoveragePolicy?:"qualified50",
   manualNonWorkExceptions?:unknown
 ):MonthlyDraftSave {
-  try{return saveMonthlyDraft(
-    window.localStorage,year,month,assignments,expectedRevision,
-    mealBreaks,mealBreakPolicy,hoursPolicy,rotationRest,
-    functionalCoveragePolicy,manualNonWorkExceptions
-  );}
+  try{
+    const result=saveMonthlyDraft(
+      window.localStorage,year,month,assignments,expectedRevision,
+      mealBreaks,mealBreakPolicy,hoursPolicy,rotationRest,
+      functionalCoveragePolicy,manualNonWorkExceptions
+    );
+    if(result.ok)announceLocalDraftSave();
+    return result;
+  }
   catch{return {ok:false,code:"unavailable",message:"Não foi possível guardar neste dispositivo."};}
 }
 export function readExternalMonthlyContextFromBrowser(
