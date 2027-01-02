@@ -37,14 +37,16 @@ function fakeDb(){
       auth:headers.get("authorization")});
     assert.equal(dest.origin,project.slice(0,-1));
     assert.equal(dest.pathname,"/rest/v1/schedule_engine_cloud_snapshots");
-    assert.equal(dest.searchParams.get("github_user_id"),"eq."+owner);
+    if(method!=="POST")assert.equal(dest.searchParams.get("github_user_id"),"eq."+owner);
     if(method==="GET")return Response.json(row?[row]:[]);
     if(method==="POST"){
       if(row)return Response.json({code:"23505"},{status:409});
-      const data=JSON.parse(String(init.body)) as typeof row;
-      assert.equal(data!.revision,1);
-      assert.equal((data as {github_user_id:number}).github_user_id,owner);
-      row={revision:1,snapshot:data!.snapshot};
+      const data=JSON.parse(String(init.body)) as {
+        revision:number;snapshot:typeof snapshot;github_user_id:number;
+      };
+      assert.equal(data.revision,1);
+      assert.equal(data.github_user_id,owner);
+      row={revision:1,snapshot:data.snapshot};
       return Response.json([{revision:1}]);
     }
     if(method==="PATCH"){
@@ -86,11 +88,12 @@ test("PR103: GET vazio, criar, ler e atualizar com revisão atómica",async()=>{
   }),env,owner,db.fetcher);
   assert.equal(stale.status,409);
   const check=await cloudSyncApi(req("GET"),env,owner,db.fetcher);
-  assert.deepEqual(await check.json(),{revision:2,snapshot:replacement});
+  const finalBody=await check.json();
+  assert.deepEqual(finalBody,{revision:2,snapshot:replacement});
   assert.equal(db.calls.every(c=>c.apikey===secret),true);
   assert.equal(db.calls.some(c=>c.auth!==null),false,
     "sb_secret key must never be treated as JWT bearer");
-  assert.doesNotMatch(JSON.stringify(await check.clone().json()),/sb_secret_/);
+  assert.doesNotMatch(JSON.stringify(finalBody),/sb_secret_/);
   assert.equal(check.headers.get("cache-control"),"private, no-store");
 });
 test("PR103: CSRF e payload malicioso são recusados sem contactar a base",async()=>{
