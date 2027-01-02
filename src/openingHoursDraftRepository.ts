@@ -1,6 +1,7 @@
 import {
   validateWeeklyOpeningHours,type WeeklyOpeningHours,
 } from "./operatingHours";
+import {announceLocalDraftSave} from "./cloudSyncEvents";
 
 export const OPENING_HOURS_DRAFT_KEY="schedule-engine:v2:opening-hours:v1";
 const VERSION=1;
@@ -55,6 +56,10 @@ export function loadOpeningHoursDraftFromBrowser():OpeningHoursDraftLoad {
 export function saveOpeningHoursDraftToBrowser(
   input:unknown
 ):OpeningHoursDraftSave {
-  try{return saveOpeningHoursDraft(window.localStorage,input);}
+  try{
+    const result=saveOpeningHoursDraft(window.localStorage,input);
+    if(result.ok)announceLocalDraftSave();
+    return result;
+  }
   catch{return {ok:false,message:"Não foi possível guardar os horários neste dispositivo."};}
 }
