@@ -1,3 +1,5 @@
+import {cloudSyncApi,type CloudSyncEnvironment} from "./cloudSyncApi";
+
 /**
  * PR98 — Zero-billing private deployment: Cloudflare Workers Free + GitHub OAuth.
  *
@@ -9,7 +11,7 @@
  * No Cloudflare Zero Trust, Access, KV, D1, or paid services. Missing
  * configuration FAILS CLOSED.
  */
-export interface PrivateEnvironment {
+export interface PrivateEnvironment extends CloudSyncEnvironment {
   ASSETS:{fetch(request:Request):Promise<Response>};
   GITHUB_CLIENT_ID?:string;
   GITHUB_CLIENT_SECRET?:string;
@@ -264,7 +266,8 @@ export function createPrivateAssetHandler(fetcher:HttpFetcher=fetch){
     // Avoid Host-header poisoning and using the OAuth app with a rogue origin.
     if(url.origin!==config.origin)return response("Domínio não autorizado.",403);
     if(request.method!=="GET" && request.method!=="HEAD" &&
-      !(request.method==="POST"&&url.pathname==="/auth/logout"))
+      !(request.method==="POST"&&url.pathname==="/auth/logout") &&
+      !(request.method==="PUT"&&url.pathname==="/api/sync"))
       return response("Método não permitido.",405);
     if(url.pathname==="/auth/start"){
       if(request.method!=="GET")return response("Método não permitido.",405);
@@ -289,6 +292,8 @@ export function createPrivateAssetHandler(fetcher:HttpFetcher=fetch){
     if(url.pathname==="/")return redirect("/horarios");
     if(request.method!=="GET"&&request.method!=="HEAD")
       return response("Método não permitido.",405);
+    if(url.pathname==="/api/sync")
+      return cloudSyncApi(request,env,config.allowedId,fetcher);
     if(url.pathname.startsWith("/api/"))
       return response("API não disponível nesta fase.",404);
     const asset=await env.ASSETS.fetch(request);
