@@ -295,18 +295,30 @@ export async function activateCloudSync():Promise<boolean>{
 }
 /** Download a validated COPY of the remote version before any user-approved
  * overwrite. Does not mutate local data or the cloud. */
-export async function exportCloudBackup():Promise<string|null>{
+export async function exportCloudBackup():Promise<{
+  revision:number;contents:string;
+}|null>{
   const latest=await remote();
-  return latest?.snapshot?JSON.stringify(latest.snapshot,null,2):null;
+  return latest?.snapshot&&latest.revision!==null
+    ?{revision:latest.revision,contents:JSON.stringify(latest.snapshot,null,2)}
+    :null;
 }
 /** Explicit conflict resolution. Caller MUST show irreversible-action warning
  * and offer the local JSON backup before invoking. */
 export async function resolveCloudConflict(
   decision:"keep_local"|"keep_cloud",
+  protectedRemoteRevision?:number,
 ):Promise<boolean>{
   try{
     const latest=await remote();
     if(latest===null)return false;
+    if(decision==="keep_local"&&
+      (protectedRemoteRevision===undefined ||
+        protectedRemoteRevision!==latest.revision)){
+      message("conflict",latest.revision,
+        "A cloud mudou desde o backup. Descarrega novamente antes de substituir.");
+      return false;
+    }
     if(decision==="keep_cloud"){
       if(latest.snapshot===null||latest.revision===null){
         message("conflict",null,"A cloud está vazia; não há dados para recuperar.");
