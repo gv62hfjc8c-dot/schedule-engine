@@ -178,6 +178,8 @@ async function start(config:Config):Promise<Response>{
   const state=await sign({nonce,verifier,issued},config);
   const url=new URL("https://github.com/login/oauth/authorize");
   url.searchParams.set("client_id",config.clientId);
+  // Always allow switching GitHub accounts; the callback still verifies the owner ID.
+  url.searchParams.set("prompt","select_account");
   url.searchParams.set("redirect_uri",config.origin+"/auth/callback");
   url.searchParams.set("state",nonce);
   url.searchParams.set("code_challenge",await pkceChallenge(verifier));
