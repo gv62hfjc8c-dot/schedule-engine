@@ -302,3 +302,23 @@ test("PR98 B: configuração apenas Workers Free, sem Access e sem bypass",()=>{
   assert.match(ignored,/\.dev\.vars/);
   assert.match(ignored,/\.wrangler\//);
 });
+
+test("PR103: a API cloud só é atingível com sessão OAuth e owner autorizado",async()=>{
+  const {client}=fakeGitHub();
+  const serve=createPrivateAssetHandler(client);
+  const unauthorized=await serve(req("/api/sync"),env());
+  assert.equal(unauthorized.status,401);
+  const unauthorizedPut=await serve(req("/api/sync",undefined,"PUT",{
+    origin, "x-schedule-engine-sync":"1","content-type":"application/json",
+  }),env());
+  assert.equal(unauthorizedPut.status,401);
+  const {session}=await successfulLogin(serve);
+  const cookie="__Host-se-session="+session;
+  // No Supabase credentials: authenticated assets still work normally,
+  // but sync fails closed without exposing the application secret.
+  const authorized=await serve(req("/api/sync",cookie),env());
+  assert.equal(authorized.status,503);
+  assert.deepEqual(await authorized.json(),{error:"cloud_not_configured"});
+  const assets=await serve(req("/horarios",cookie),env());
+  assert.equal(assets.status,200);
+});
