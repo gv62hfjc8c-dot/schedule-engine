@@ -19,4 +19,6 @@ test("PR103: edição local avança apenas quando a revisão da cloud não mudou
 test("PR103: nunca substitui implicitamente duas cópias independentes",()=>{
   assert.equal(decideSync("local","remote",1,null),"conflict");
   assert.equal(decideSync("local",null,null,old),"conflict");
+  assert.equal(decideSync(null,"remote",4,old),"conflict",
+    "a remoção inesperada do conteúdo local não deve ser reposta em silêncio");
 });
