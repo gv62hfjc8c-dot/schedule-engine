@@ -54,7 +54,7 @@ function settings(env:CloudSyncEnvironment):{
       url.search!==""||url.hash!=="")return null;
     const key=env.SUPABASE_SECRET_KEY.trim();
     if(!/^sb_secret_[A-Za-z0-9_-]{16,}$/.test(key)&&
-      !/^eyJ[A-Za-z0-9_-]{100,}$/.test(key))return null;
+      !(/^eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/.test(key)&&key.length>=100))return null;
     return {url:url.origin+"/rest/v1/schedule_engine_cloud_snapshots",key};
   }catch{return null;}
 }
