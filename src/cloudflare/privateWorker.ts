@@ -290,10 +290,14 @@ export function createPrivateAssetHandler(fetcher:HttpFetcher=fetch){
       return response("Autenticação necessária.",401);
     }
     if(url.pathname==="/")return redirect("/horarios");
+    // Dispatch the authenticated sync route before the static asset method guard.
+    if(url.pathname==="/api/sync"){
+      if(request.method!=="GET"&&request.method!=="PUT")
+        return response("Método não permitido.",405);
+      return cloudSyncApi(request,env,config.allowedId,fetcher);
+    }
     if(request.method!=="GET"&&request.method!=="HEAD")
       return response("Método não permitido.",405);
-    if(url.pathname==="/api/sync")
-      return cloudSyncApi(request,env,config.allowedId,fetcher);
     if(url.pathname.startsWith("/api/"))
       return response("API não disponível nesta fase.",404);
     const asset=await env.ASSETS.fetch(request);
