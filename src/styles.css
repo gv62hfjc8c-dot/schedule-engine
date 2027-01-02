@@ -583,3 +583,34 @@ button:focus-visible, a:focus-visible, input:focus-visible {
   .button, .login-fields input { transition: none; }
   .button:hover { transform: none; }
 }
+
+/* PR103 — cross-device sync is visible but never masks the editor. */
+.cloud-banner {
+  display:flex;
+  align-items:baseline;
+  flex-wrap:wrap;
+  gap:7px;
+  padding:12px 15px;
+  margin-bottom:16px;
+  border:1px solid #c79748;
+  border-radius:10px;
+  background:#4d3e2d;
+  color:#fff0d6;
+  line-height:1.55;
+  font-size:13px;
+}
+.cloud-banner a { color:#b9f4f4; font-weight:700; }
+.cloud-state {
+  padding:12px 14px;
+  border:1px solid #4d667a;
+  border-radius:10px;
+  background:#20394b;
+  color:#e7f2fa;
+  line-height:1.6;
+  font-size:13px;
+}
+.cloud-state strong { color:#a5e5e3; }
+.cloud-actions { flex-wrap:wrap; gap:10px; }
+.cloud-actions button { min-height:42px; }
+.cloud-actions button:disabled { opacity:.62; cursor:progress; }
+#cloud-sync { scroll-margin-top:90px; }

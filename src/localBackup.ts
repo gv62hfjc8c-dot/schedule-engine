@@ -102,6 +102,11 @@ function validatedBackup(raw:string):LocalBackup|null{
   return candidate as LocalBackup;
 }
 
+/** Shared upload/download validation for cloud synchronization. */
+export function isValidLocalBackup(raw:string):boolean{
+  return validatedBackup(raw)!==null;
+}
+
 /** Imports only after every record is validated, with rollback on write failure.
  * This is best-effort browser storage, never an ACID transaction. */
 export function restoreLocalBackup(

@@ -1,6 +1,7 @@
 import {
   validateTeamRoster,type TeamRoster,
 } from "./team";
+import {announceLocalDraftSave} from "./cloudSyncEvents";
 
 export const TEAM_DRAFT_KEY="schedule-engine:v2:team:v1";
 const VERSION=1;
@@ -53,6 +54,10 @@ export function loadTeamDraftFromBrowser():TeamDraftLoad {
   catch {return {status:"unavailable",value:null};}
 }
 export function saveTeamDraftToBrowser(input:unknown):TeamDraftSave {
-  try {return saveTeamDraft(window.localStorage,input);}
+  try {
+    const result=saveTeamDraft(window.localStorage,input);
+    if(result.ok)announceLocalDraftSave();
+    return result;
+  }
   catch {return {ok:false,message:"Não foi possível guardar a equipa neste dispositivo."};}
 }

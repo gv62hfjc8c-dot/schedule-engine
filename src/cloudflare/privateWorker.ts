@@ -1,3 +1,5 @@
+import {cloudSyncApi,type CloudSyncEnvironment} from "./cloudSyncApi";
+
 /**
  * PR98 — Zero-billing private deployment: Cloudflare Workers Free + GitHub OAuth.
  *
@@ -9,7 +11,7 @@
  * No Cloudflare Zero Trust, Access, KV, D1, or paid services. Missing
  * configuration FAILS CLOSED.
  */
-export interface PrivateEnvironment {
+export interface PrivateEnvironment extends CloudSyncEnvironment {
   ASSETS:{fetch(request:Request):Promise<Response>};
   GITHUB_CLIENT_ID?:string;
   GITHUB_CLIENT_SECRET?:string;
@@ -176,6 +178,8 @@ async function start(config:Config):Promise<Response>{
   const state=await sign({nonce,verifier,issued},config);
   const url=new URL("https://github.com/login/oauth/authorize");
   url.searchParams.set("client_id",config.clientId);
+  // Always allow switching GitHub accounts; the callback still verifies the owner ID.
+  url.searchParams.set("prompt","select_account");
   url.searchParams.set("redirect_uri",config.origin+"/auth/callback");
   url.searchParams.set("state",nonce);
   url.searchParams.set("code_challenge",await pkceChallenge(verifier));
@@ -264,7 +268,8 @@ export function createPrivateAssetHandler(fetcher:HttpFetcher=fetch){
     // Avoid Host-header poisoning and using the OAuth app with a rogue origin.
     if(url.origin!==config.origin)return response("Domínio não autorizado.",403);
     if(request.method!=="GET" && request.method!=="HEAD" &&
-      !(request.method==="POST"&&url.pathname==="/auth/logout"))
+      !(request.method==="POST"&&url.pathname==="/auth/logout") &&
+      !(request.method==="PUT"&&url.pathname==="/api/sync"))
       return response("Método não permitido.",405);
     if(url.pathname==="/auth/start"){
       if(request.method!=="GET")return response("Método não permitido.",405);
@@ -287,6 +292,12 @@ export function createPrivateAssetHandler(fetcher:HttpFetcher=fetch){
       return response("Autenticação necessária.",401);
     }
     if(url.pathname==="/")return redirect("/horarios");
+    // Dispatch the authenticated sync route before the static asset method guard.
+    if(url.pathname==="/api/sync"){
+      if(request.method!=="GET"&&request.method!=="PUT")
+        return response("Método não permitido.",405);
+      return cloudSyncApi(request,env,config.allowedId,fetcher);
+    }
     if(request.method!=="GET"&&request.method!=="HEAD")
       return response("Método não permitido.",405);
     if(url.pathname.startsWith("/api/"))

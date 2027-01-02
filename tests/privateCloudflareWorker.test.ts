@@ -302,3 +302,78 @@ test("PR98 B: configuração apenas Workers Free, sem Access e sem bypass",()=>{
   assert.match(ignored,/\.dev\.vars/);
   assert.match(ignored,/\.wrangler\//);
 });
+
+test("PR103: a API cloud só é atingível com sessão OAuth e owner autorizado",async()=>{
+  const {client}=fakeGitHub();
+  const serve=createPrivateAssetHandler(client);
+  const unauthorized=await serve(req("/api/sync"),env());
+  assert.equal(unauthorized.status,401);
+  const unauthorizedPut=await serve(req("/api/sync",undefined,"PUT",{
+    origin, "x-schedule-engine-sync":"1","content-type":"application/json",
+  }),env());
+  assert.equal(unauthorizedPut.status,401);
+  const {session}=await successfulLogin(serve);
+  const cookie="__Host-se-session="+session;
+  // No Supabase credentials: authenticated assets still work normally,
+  // but sync fails closed without exposing the application secret.
+  const authorized=await serve(req("/api/sync",cookie),env());
+  assert.equal(authorized.status,503);
+  assert.deepEqual(await authorized.json(),{error:"cloud_not_configured"});
+  const assets=await serve(req("/horarios",cookie),env());
+  assert.equal(assets.status,200);
+});
+
+test("PR103: authenticated Worker forwards PUT, enforces CSRF and rejects stale revisions",async()=>{
+  const {client}=fakeGitHub();
+  const project="https://exampleproject.supabase.co";
+  const cfg:PrivateEnvironment={...env(),SUPABASE_PROJECT_URL:project,
+    SUPABASE_SECRET_KEY:"sb_secret_"+"a".repeat(32)};
+  const snapshot={schema:"schedule-engine-local-backup",version:1,
+    exportedAt:"2027-01-02T00:00:00.000Z",entries:[]};
+  let row:{revision:number;snapshot:typeof snapshot}|null=null;
+  let writes=0;
+  const serve=createPrivateAssetHandler(async(url,init)=>{
+    if(!url.startsWith(project+"/"))return client(url,init);
+    const target=new URL(url);
+    assert.equal(target.pathname,"/rest/v1/schedule_engine_cloud_snapshots");
+    if(init.method==="GET"){
+      assert.equal(target.searchParams.get("github_user_id"),"eq."+ownerId);
+      return Response.json(row?[row]:[]);
+    }
+    writes++;
+    const data=JSON.parse(String(init.body));
+    if(init.method==="POST"){
+      assert.equal(data.github_user_id,ownerId);
+      if(row)return Response.json({code:"23505"},{status:409});
+    }else{
+      assert.equal(init.method,"PATCH");
+      assert.equal(target.searchParams.get("github_user_id"),"eq."+ownerId);
+      if(target.searchParams.get("revision")!=="eq."+row?.revision)
+        return Response.json([]);
+    }
+    row={revision:data.revision,snapshot:data.snapshot};
+    return Response.json([{revision:row.revision}]);
+  });
+  const {session}=await successfulLogin(serve);
+  const cookie="__Host-se-session="+session;
+  const put=(revision:number|null,sessionCookie:string|undefined=cookie,source=origin)=>
+    serve(new Request(origin+"/api/sync",{method:"PUT",headers:{
+      ...(sessionCookie?{cookie:sessionCookie}:{}),origin:source,
+      "content-type":"application/json","x-schedule-engine-sync":"1",
+    },body:JSON.stringify({expectedRevision:revision,snapshot})}),cfg);
+  assert.equal((await put(null,"")).status,401);
+  assert.equal((await put(null,cookie,"https://evil.example")).status,403);
+  assert.equal(writes,0);
+  const first=await put(null);
+  assert.equal(first.status,200);
+  assert.deepEqual(await first.json(),{revision:1});
+  const update=await put(1);
+  assert.equal(update.status,200);
+  assert.deepEqual(await update.json(),{revision:2});
+  assert.equal((await put(1)).status,409);
+  const read=await serve(req("/api/sync",cookie),cfg);
+  assert.deepEqual(await read.json(),{revision:2,snapshot});
+  assert.equal((await serve(req("/api/sync",cookie,"HEAD"),cfg)).status,405);
+  assert.equal((await serve(req("/horarios",cookie,"PUT"),cfg)).status,405);
+  assert.equal(writes,3);
+});

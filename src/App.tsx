@@ -7,6 +7,8 @@ import { countActiveMembers } from "./team";
 import {loadCompanyDraftFromBrowser,saveCompanyDraftToBrowser} from "./companyDraftRepository";
 import {loadPlanningStartFromBrowser,savePlanningStartToBrowser} from "./planningStartRepository";
 import {exportLocalBackup,restoreLocalBackup} from "./localBackup";
+import {disconnectCloudAfterBackupRestore} from "./cloudSync";
+import {CloudSyncPanel,CloudSyncBanner} from "./CloudSyncPanel";
 import {
   WEEKDAYS as OPERATING_WEEKDAYS,suggestedWeeklyOpeningHours,type Weekday,
 } from "./operatingHours";
@@ -112,7 +114,7 @@ function Shell({ children }: { children: ReactNode }) {
           </nav>
         </div>
       </header>
-      <main className="workspace-main">{children}</main>
+      <main className="workspace-main"><CloudSyncBanner/>{children}</main>
     </div>
   );
 }
@@ -408,6 +410,7 @@ function SettingsPage() {
       const raw=await file.text();
       const result=restoreLocalBackup(window.localStorage,raw);
       if(!result.ok){setBackupMessage(result.message);return;}
+      disconnectCloudAfterBackupRestore();
       window.location.reload();
     }catch{setBackupMessage("Não foi possível ler o ficheiro JSON.");}
   }
@@ -482,6 +485,7 @@ function SettingsPage() {
             </a>
           </div>
         </section>
+        <CloudSyncPanel/>
         <section className="surface settings-panel" aria-label="Cópia de segurança">
           <div className="settings-icon" aria-hidden="true">◷</div>
           <div className="settings-copy">

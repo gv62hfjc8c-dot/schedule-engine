@@ -1,4 +1,5 @@
 import {validateCompanyIdentity, type CompanyIdentity} from "./companyIdentity";
+import {announceLocalDraftSave} from "./cloudSyncEvents";
 import type {OrganizationSetupSnapshot} from "./entryRouting";
 
 /**
@@ -77,7 +78,9 @@ export function loadCompanyDraftFromBrowser():CompanyDraftLoad {
 
 export function saveCompanyDraftToBrowser(input:unknown):CompanyDraftSave {
   try {
-    return saveCompanyDraft(window.localStorage,input);
+    const result=saveCompanyDraft(window.localStorage,input);
+    if(result.ok)announceLocalDraftSave();
+    return result;
   }catch {
     return {ok:false,message:"Não foi possível guardar os dados neste dispositivo."};
   }

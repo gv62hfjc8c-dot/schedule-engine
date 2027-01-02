@@ -8,6 +8,7 @@ on:
       - main
       # PR102 is based on the private integration branch pending main merge.
       - feature/2027-private-integration
+      - feature/pr102-edit-day-auto-rebalance
 jobs:
   foundation:
     runs-on: ubuntu-latest

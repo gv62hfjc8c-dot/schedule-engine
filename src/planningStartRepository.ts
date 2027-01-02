@@ -1,4 +1,5 @@
 import {parseCivilDate} from "./schedulePeriods";
+import {announceLocalDraftSave} from "./cloudSyncEvents";
 
 /**
  * First date managed by the Schedule Engine. The preceding days remain outside
@@ -38,6 +39,10 @@ export function loadPlanningStartFromBrowser():PlanningStartLoad{
   catch{return {status:"unavailable",date:null};}
 }
 export function savePlanningStartToBrowser(date:string){
-  try{return savePlanningStart(window.localStorage,date);}
+  try{
+    const result=savePlanningStart(window.localStorage,date);
+    if(result.ok)announceLocalDraftSave();
+    return result;
+  }
   catch{return {ok:false as const,message:"Não foi possível guardar a data neste dispositivo."};}
 }
