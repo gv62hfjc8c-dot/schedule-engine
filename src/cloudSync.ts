@@ -3,6 +3,7 @@ import {
   type LocalBackup,
 } from "./localBackup";
 import {decideSync,type SyncBase} from "./cloudSyncCore";
+import {LOCAL_DRAFT_SAVED_EVENT} from "./cloudSyncEvents";
 
 /** Does NOT contain personal data, only the last acknowledged cloud revision
  * and a SHA-256 digest of the local keys/values at that revision. */
@@ -25,6 +26,7 @@ let state:CloudStatus={
 let connected=false;
 let dirtyAgain=false;
 let sending:Promise<void>|null=null;
+let listening=false;
 
 const message=(mode:CloudMode,revision:number|null,message:string)=>{
   state={mode,revision,message};
@@ -184,6 +186,10 @@ async function upload(expectedRevision:number|null,
  * On a fresh phone, restores the existing cloud snapshot automatically.
  */
 export async function bootstrapCloudSync():Promise<void>{
+  if(!listening){
+    window.addEventListener(LOCAL_DRAFT_SAVED_EVENT,notifyLocalDraftSaved);
+    listening=true;
+  }
   message("loading",null,"A consultar a cloud antes de abrir o Schedule Engine...");
   try {
     const source=await local();
