@@ -17,7 +17,9 @@ export function decideSync(
   }
   if(cloudFingerprint===null)return "conflict";
   if(localFingerprint===cloudFingerprint)return "same";
-  if(localFingerprint===null)return "download";
+  // If a linked device suddenly has NO local data, do not interpret a
+  // possibly intentional deletion as permission to overwrite it.
+  if(localFingerprint===null)return base===null?"download":"conflict";
   if(base===null)return "conflict"; // Two existing copies, no known ancestor.
   if(localFingerprint===base.fingerprint)return "download";
   if(cloudRevision===base.revision)return "upload";
