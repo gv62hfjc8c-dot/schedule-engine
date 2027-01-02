@@ -1,6 +1,6 @@
 import {useEffect,useState} from "react";
 import {
-  activateCloudSync,cloudStatus,refreshCloudSync,
+  activateCloudSync,cloudStatus,refreshCloudSync,exportCloudBackup,
   resolveCloudConflict,subscribeCloudStatus,
   type CloudStatus,
 } from "./cloudSync";
@@ -42,6 +42,28 @@ export function CloudSyncPanel(){
   const status=useCloudStatus();
   const [busy,setBusy]=useState(false);
   const [feedback,setFeedback]=useState<string|null>(null);
+  const [backedUpCloudRevision,setBackedUpCloudRevision]=useState<number|null>(null);
+  async function downloadCloudVersion(){
+    setBusy(true);setFeedback(null);setBackedUpCloudRevision(null);
+    try{
+      const latest=await exportCloudBackup();
+      if(!latest){setFeedback("Não foi possível descarregar uma revisão cloud.");return;}
+      const blob=new Blob([latest.contents],{type:"application/json;charset=utf-8"});
+      const url=URL.createObjectURL(blob);
+      const link=document.createElement("a");
+      try{
+        link.href=url;
+        link.download="schedule-engine-cloud-rev-"+latest.revision+".json";
+        document.body.appendChild(link);
+        link.click();
+        setBackedUpCloudRevision(latest.revision);
+      }finally{
+        link.remove();
+        window.setTimeout(()=>URL.revokeObjectURL(url),60_000);
+      }
+    }catch{setFeedback("Não foi possível obter uma cópia da cloud.");}
+    finally{setBusy(false);}
+  }
   const action=async (fn:()=>Promise<boolean>,refreshAfter=false)=>{
     if(busy)return;
     setBusy(true);setFeedback(null);
@@ -95,6 +117,10 @@ export function CloudSyncPanel(){
             Tentar ligação novamente
           </button>}
         {status.mode==="conflict"&&<>
+          <button type="button" className="button button-secondary"
+            disabled={busy} onClick={()=>void downloadCloudVersion()}>
+            Descarregar backup da cloud
+          </button>
           <button type="button" className="button button-primary"
             disabled={busy} onClick={()=>{
               if(!backupLocal())return;
@@ -105,10 +131,12 @@ export function CloudSyncPanel(){
             Recuperar dados da cloud
           </button>
           <button type="button" className="button button-secondary"
-            disabled={busy} onClick={()=>{
+            disabled={busy||backedUpCloudRevision===null} onClick={()=>{
               if(!window.confirm(
-                "ATENÇÃO: vais substituir a versão atual da cloud pelos dados DESTE dispositivo. Se outro dispositivo tiver alterações, serão perdidas na cloud. Só continua se tiveres salvaguardado essa versão e quiseres mesmo substituí-la."))return;
-              void action(()=>resolveCloudConflict("keep_local"),true);
+                "ATENÇÃO: esta ação substitui a revisão "+backedUpCloudRevision+
+                " da cloud pelos dados deste dispositivo. Confirma que guardaste a cópia cloud descarregada e que pretendes esta substituição."))return;
+              void action(()=>resolveCloudConflict("keep_local",
+                backedUpCloudRevision??undefined),true);
             }}>
             Substituir cloud pelos dados locais
           </button>
