@@ -293,6 +293,12 @@ export async function activateCloudSync():Promise<boolean>{
     return false;
   }
 }
+/** Download a validated COPY of the remote version before any user-approved
+ * overwrite. Does not mutate local data or the cloud. */
+export async function exportCloudBackup():Promise<string|null>{
+  const latest=await remote();
+  return latest?.snapshot?JSON.stringify(latest.snapshot,null,2):null;
+}
 /** Explicit conflict resolution. Caller MUST show irreversible-action warning
  * and offer the local JSON backup before invoking. */
 export async function resolveCloudConflict(
